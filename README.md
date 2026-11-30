@@ -1,30 +1,79 @@
 # Job Hunter
 
-Aplicativo desktop em Electron para buscar estágios e vagas júnior em tecnologia e acompanhar candidaturas.
+Aplicativo desktop para descobrir vagas de diferentes áreas e acompanhar candidaturas em um só lugar. O radar combina buscas em portais de emprego com pesquisa na web, verifica os anúncios na origem e usa as preferências do seu perfil para ordenar os resultados.
 
-Veja o [histórico de mudanças](CHANGELOG.md) e as [versões publicadas](https://github.com/MatheusCorreaaa/job-hunter/releases).
+[Baixar o Job Hunter](https://job-hunter-desktop-download.breezyfudge3.chatgpt.site) · [Primeiros passos](#primeiros-passos) · [Executar pelo código-fonte](#executar-pelo-código-fonte) · [Histórico de mudanças](CHANGELOG.md)
+
+![Radar do Job Hunter em modo escuro, com a lista de vagas à esquerda e a aderência e os requisitos da vaga selecionada à direita](docs/imagens/radar.png)
+
+*As capturas mostram o modo de demonstração com vagas fictícias.*
+
+## Instalação
+
+| Plataforma | Como abrir |
+| --- | --- |
+| **Windows x64** | Baixe o ZIP de Windows, extraia a pasta inteira e abra o executável do Job Hunter. |
+| **macOS e Linux** | Baixe o pacote correspondente, extraia e rode `bash "Abrir Job Hunter.sh"` na pasta extraída. A primeira execução baixa o Electron. |
+
+Consulte o [guia do pacote](release/LEIA-ME.md) para ver os requisitos de cada plataforma e como trocar de versão.
+
+## Primeiros passos
+
+### 1. Configure seu perfil e suas preferências
+
+Abra **Meu perfil** para registrar seu curso, experiência e competências. Você também pode selecionar o PDF do seu currículo para localizá-lo durante uma candidatura.
+
+Em **Preferências do radar**, combine áreas, cargos e níveis de interesse, de estágio a sênior. Escolha as modalidades e informe uma cidade ou país por linha. Indique separadamente de onde você pode trabalhar em vagas remotas. O curso pode entrar nos termos de busca, e as competências ajudam a ordenar as vagas por aderência.
+
+![Preferências do radar com campos para áreas, cargos, níveis, modalidades e localidades, incluindo a região de trabalho remoto](docs/imagens/preferencias.png)
+
+### 2. Busque e compare vagas
+
+No **Radar de vagas**, clique em **Ativar busca real**. Depois de ativar, use **Buscar agora** para rodar uma nova consulta. A lista aceita filtros e busca por cargo, empresa ou tecnologia. Abra um cartão para ver os requisitos, os diferenciais, a página de origem e o motivo da pontuação de aderência.
+
+Use o **marcador** para guardar uma vaga em **Vagas salvas**. Use a **lixeira** para removê-la do radar e evitar que volte em outra busca. Com **Importar link**, você pode verificar o endereço de um anúncio encontrado no Google ou diretamente no portal.
+
+### 3. Acompanhe suas candidaturas
+
+**Abrir candidatura** carrega o formulário do portal dentro do Job Hunter e registra a vaga como **Em preenchimento**. Faça o envio pelo formulário e depois clique em **Marcar como enviada**. Em **Candidaturas**, você pode atualizar a etapa, registrar respostas e fazer anotações.
+
+Se já enviou o currículo por fora, use **Candidaturas → Registro manual** para cadastrar empresa, cargo, link, portal, modalidade e localidade. O registro aparece no mesmo painel de acompanhamento.
+
+![Tela de candidaturas com a lista de vagas à esquerda e a etapa e as notas da candidatura selecionada à direita](docs/imagens/candidaturas.png)
+
+## Como a busca funciona
+
+- **Fontes.** O radar combina consultas públicas aos portais selecionados com busca por palavras-chave via Firecrawl. A busca pública do Firecrawl funciona sem chave de API e está sujeita aos limites do serviço.
+- **Verificação.** Para entrar no radar, a vaga deve ter sido publicada nos últimos 30 dias e ter uma página original e um caminho de candidatura verificáveis.
+- **Horários.** O app consulta as fontes às **08h, 16h e 22h**, no horário de Brasília, enquanto estiver em execução. Em **Configurações**, você pode conferir a próxima rodada. O radar notifica novas correspondências e sinaliza falhas persistentes na busca.
+- **Portais.** Em **Fontes e contas**, você escolhe o que consultar e confere o estado da última busca. Catho e 99jobs ficam em **Portais de candidatura** para acesso manual.
+
+![Tela de fontes e contas com o Firecrawl e a seleção dos portais consultados pelo radar](docs/imagens/fontes.png)
+
+O perfil, o currículo, as sessões dos portais e o histórico de candidaturas ficam neste computador. As consultas do radar usam fontes públicas. O envio de cada candidatura é feito por você no formulário do portal.
 
 ## Executar pelo código-fonte
 
-Com Node.js 22 ou mais recente, rode na pasta do projeto.
+O projeto usa **Electron**, **JavaScript**, **HTML** e **CSS**. A busca roda em um processo separado e usa **Undici** para as requisições e **Cheerio** para ler as páginas.
+
+Com Node.js 22 ou mais recente, rode os comandos abaixo.
 
 ```sh
+git clone https://github.com/MatheusCorreaaa/job-hunter.git
+cd job-hunter
 npm ci
 npm start
 ```
 
-Em **Meu perfil**, substitua o perfil de exemplo pelos seus dados. Em **Preferências do radar**, escolha áreas, cargos, níveis, modalidades e localidades. Use uma linha para cada localidade e indique separadamente de onde pode trabalhar em vagas remotas. Salve as preferências, abra **Radar de vagas** e clique em **Ativar busca real** ou **Buscar agora**.
+Para verificar a sintaxe e rodar os testes automatizados do radar, execute estes comandos.
 
-O aplicativo combina consultas a portais com busca na web via Firecrawl e verifica a página original dos anúncios. As buscas automáticas rodam às **08h, 16h e 22h**, no horário de Brasília, enquanto o aplicativo está em execução. Você também pode usar **Importar link** para verificar um anúncio encontrado no Google ou no portal e usar a lixeira ao lado da vaga para removê-la do radar.
+```sh
+npm run check
+node --test
+```
 
-Em **Fontes e contas**, o radar mostra o estado da última consulta de cada portal e o motivo identificado em caso de falha ou verificação incompleta. Catho e 99jobs ficam em **Portais de candidatura** para acesso manual.
-
-O navegador integrado abre o formulário do portal para envio manual. Em **Candidaturas**, é possível acompanhar as etapas, registrar respostas e devolver vagas ao radar. Em **Registro manual**, você também pode cadastrar candidaturas feitas antes de usar o app, com logo da empresa, cargo, portal, modalidade, localidade e datas. Perfil, currículo, sessões e registros manuais ficam no computador.
-
-Use `npm run check` para verificar a sintaxe dos arquivos principais e `node --test` para testar o radar. O [guia da versão empacotada](release/LEIA-ME.md) descreve os atalhos da distribuição.
-
-Ao empacotar para Windows, use `npm run brand:windows -- electron.exe "Job Hunter.exe"` na cópia extraída da distribuição oficial do Electron. O comando grava o ícone do Job Hunter no novo executável.
+Ao empacotar para Windows, use `npm run brand:windows -- electron.exe "Job Hunter.exe"` na cópia extraída da distribuição oficial do Electron para aplicar o ícone do aplicativo.
 
 ## Atualizações
 
-Abra uma branch para cada atualização. No pull request, descreva o que mudou no aplicativo, por que mudou e como foi testado. Atualize o [histórico de mudanças](CHANGELOG.md) com o que a pessoa que usa o app precisa saber e publique as notas no GitHub Releases depois da integração à `main`.
+Use uma branch por atualização e descreva no pull request o que mudou, por que mudou e como foi testado. Registre o que afeta quem usa o app no [histórico de mudanças](CHANGELOG.md) e publique as notas nas [versões do GitHub](https://github.com/MatheusCorreaaa/job-hunter/releases) após a integração à `main`.
