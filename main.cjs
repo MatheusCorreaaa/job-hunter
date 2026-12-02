@@ -2,9 +2,13 @@
 
 const {app,BrowserWindow,WebContentsView,Tray,Menu,Notification,dialog,ipcMain,session,nativeImage,nativeTheme,safeStorage,clipboard,shell,powerMonitor,utilityProcess}=require('electron');
 const {url,fingerprints,profile,MODES,coverageAllows,fresh,expired,localDate,manualJobDetails,careerTerms,fitRadar}=require('./job-model.cjs');
-const {readFileSync,writeFileSync,renameSync,existsSync,statSync}=require('node:fs');
+const {readFileSync,writeFileSync,renameSync,existsSync,statSync,mkdirSync}=require('node:fs');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
+const {isDeepStrictEqual}=require('node:util');
+const {readConfig,encryptedStorage,createAccountService}=require('./account.cjs');
+const {snapshot:syncSnapshot,hasLocalHistory,importHistory,reconcile}=require('./account-sync.cjs');
+const {createUpdates}=require('./updates.cjs');
 
 const JOB_SOURCES=require('./src/sources.js');
 const {APPLICATION_STATES,clean,activeApplication,applicationEntry,saveManualApplication,dueSlot,todaySlots,nextScheduledScan,radarPreferences}=require('./src/workflow.js');
@@ -38,11 +42,21 @@ let quitting=false;
 let timer;
 let searchProgress=null;
 let radarWorker;
+let accountService;
+let account=null;
+let accountBusy=false;
+let legacyData;
+let syncStatus='idle';
+let syncTimer;
+let syncInterval;
+let syncTask;
+let activeRequests=0;
+let updates;
 const nativeAlerts=new Set();
 
-function readState() {
+function readState(filename=statePath,fallback=initial) {
   try {
-    const stored=JSON.parse(readFileSync(statePath,'utf8'));
+    const stored=JSON.parse(readFileSync(filename,'utf8'));
     const settings={...defaultSettings,...stored.settings};
     if (!Array.isArray(stored.settings?.sourceIds)) {
       settings.sourceIds=SOURCE_IDS.filter((id)=>id!=='gupy' || stored.settings?.gupy!==false);
@@ -63,12 +77,12 @@ function readState() {
       status.lastScheduledSlot=null;
     }
     const manualApplications=Array.isArray(stored.manualApplications)?stored.manualApplications:[];
-    return {...initial,...stored,dismissed:Array.isArray(stored.dismissed)?stored.dismissed:[],profile:{...profile,...stored.profile},settings,status,manualApplications};
+    return {...fallback,...stored,dismissed:Array.isArray(stored.dismissed)?stored.dismissed:[],profile:{...fallback.profile,...stored.profile},settings,status,manualApplications};
   } catch(error) {
     if (error.code!=='ENOENT') {
-      try { renameSync(statePath,statePath+'.invalid-'+Date.now()); } catch {}
+      try { renameSync(filename,filename+'.invalid-'+Date.now()); } catch {}
     }
-    return structuredClone(initial);
+    return structuredClone(fallback);
   }
 }
 
@@ -108,6 +122,7 @@ function publish(snapshot) {
 
 function commit() {
   save();
+  scheduleSync();
   const snapshot=state();
   publish(snapshot);
   if (tray) tray.setToolTip(data.demo?'Job Hunter · Demonstração':running?'Job Hunter · Buscando vagas':'Job Hunter');
@@ -115,7 +130,7 @@ function commit() {
 }
 
 function nextRun(now=Date.now()) {
-  if (data.demo || !data.settings.auto) return null;
+  if ((accountService && !account) || data.demo || !data.settings.auto) return null;
   return nextScheduledScan(localDate(now),now,data.status.lastScheduledSlot);
 }
 
@@ -215,7 +230,7 @@ function scanInWorker(options,onProgress) {
 }
 
 async function run(scheduled=false) {
-  if (running || importing || data.demo) return;
+  if (running || importing || accountBusy || (accountService && !account) || data.demo) return;
   const began=Date.now();
   const pending=data.settings.auto?dueSlot(localDate(began),began):null;
   const slot=pending>(data.status.lastScheduledSlot || 0)?pending:null;
@@ -414,7 +429,7 @@ function externalView() {
 
 function getPortalSession() {
   if (!portalSession) {
-    portalSession=session.fromPartition('persist:jobhunter-portais');
+    portalSession=session.fromPartition('persist:jobhunter-portais'+(account?'-'+account.id:''));
     portalSession.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
     portalSession.setPermissionCheckHandler(()=>false);
   }
@@ -508,6 +523,104 @@ async function chooseCompanyLogo() {
   const logo=Math.max(width,height)>128?image.resize(width>=height?{width:128}:{height:128}):image;
   return {logoImage:'data:image/png;base64,'+logo.toPNG().toString('base64')};
 }
+
+function accountStatus() {
+  return {
+    enabled:!!accountService,signedIn:!!account,email:account?.email || '',busy:accountBusy,sync:syncStatus,
+    canImport:!!account && !!legacyData && !data.legacyImported
+  };
+}
+
+function publishAccount() {
+  if (window && !window.isDestroyed()) window.webContents.send('hunter:account-status',accountStatus());
+}
+
+function scheduleSync(delay=650) {
+  if (!account) return;
+  if (delay && data.cloudBase && isDeepStrictEqual(data.cloudBase,syncSnapshot(data))) return;
+  clearTimeout(syncTimer);
+  syncTimer=setTimeout(()=>void syncAccount(),delay);
+}
+
+function syncAccount() {
+  if (syncTask) return syncTask;
+  const current=account;
+  if (!current) return;
+  syncStatus='working';
+  publishAccount();
+  syncTask=reconcile(accountService,current.id,current.baseline,()=>account===current?data:null)
+    .then((result)=>{
+      if (!result || account!==current) return;
+      const changed=!isDeepStrictEqual(syncSnapshot(data),syncSnapshot(result.data));
+      const newBase=!isDeepStrictEqual(data.cloudBase,result.data.cloudBase);
+      data=result.data;
+      if (changed) {
+        updateRadarMatches();
+        arm();
+        publish();
+      }
+      if (changed || newBase) save();
+      syncStatus='synced';
+      if (result.pending) scheduleSync();
+    })
+    .catch(()=>{if (account===current) syncStatus='error';})
+    .finally(()=>{syncTask=null;publishAccount();});
+  return syncTask;
+}
+
+function setupAccount(user) {
+  if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(user.id)) throw new Error('Conta inválida.');
+  const name=clean(user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0],100) || 'Meu perfil';
+  const freshData={...structuredClone(initial),saved:[],profile:{
+    name,course:'',period:'',graduation:'',experience:'',skills:[],resumeName:''
+  }};
+  const accountDir=path.join(app.getPath('userData'),'accounts',user.id);
+  mkdirSync(accountDir,{recursive:true,mode:0o700});
+  statePath=path.join(accountDir,'hunter.json');
+  data=readState(statePath,freshData);
+  account={id:user.id,email:user.email || '',baseline:syncSnapshot(freshData)};
+  arm();
+  publish();
+  scheduleSync(0);
+}
+
+const accountCommands={
+  state:accountStatus,
+  sendCode:({email})=>accountService.sendCode(email),
+  verify:async ({email,code})=>{setupAccount(await accountService.verify(email,code));},
+  google:async ()=>{setupAccount(await accountService.google());showWindow();},
+  sync:async ()=>{await syncAccount();},
+  import:async ()=>{
+    if (!legacyData || data.legacyImported) return;
+    await syncAccount();
+    if (syncStatus==='error') throw new Error('Conecte-se à internet e sincronize antes de importar o histórico.');
+    const current=syncSnapshot(data);
+    const keepProfile=!isDeepStrictEqual(current.profile,account.baseline.profile) ||
+      !isDeepStrictEqual(current.preferences,account.baseline.preferences);
+    data=importHistory(data,legacyData,keepProfile);
+    updateRadarMatches();
+    arm();
+    commit();
+  },
+  signOut:async ()=>{
+    if (running || importing || activeRequests) throw new Error('Aguarde a operação atual terminar antes de sair.');
+    clearTimeout(timer);
+    clearTimeout(syncTimer);
+    await syncTask;
+    clearTimeout(syncTimer);
+    try { await accountService.signOut(); }
+    finally {
+      if (browser) closeBrowser();
+      account=null;
+      portalSession=null;
+      nativeAlerts.forEach((notification)=>notification.close());
+      syncStatus='idle';
+      statePath=null;
+      data=structuredClone(initial);
+      publish();
+    }
+  }
+};
 
 const commands={
   state,
@@ -705,21 +818,69 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit',()=>{
     quitting=true;
     clearTimeout(timer);
+    clearTimeout(syncTimer);
+    clearInterval(syncInterval);
     radarWorker?.kill();
   });
   app.on('window-all-closed',()=>{if(!tray&&process.platform!=='darwin')app.quit();});
   app.whenReady().then(()=>{
-    statePath=path.join(app.getPath('userData'),'hunter.json');
+    const userData=app.getPath('userData');
+    statePath=path.join(userData,'hunter.json');
     data=readState();
+    const config=readConfig(path.join(__dirname,'release-config.json'));
+    if (config) {
+      legacyData=hasLocalHistory(data,initial.profile)?data:null;
+      data=structuredClone(initial);
+      statePath=null;
+      const storage=encryptedStorage(path.join(userData,'account-session'),safeStorage);
+      accountService=createAccountService(config,storage,(address)=>shell.openExternal(address));
+      accountBusy=true;
+    }
+    updates=createUpdates(app,()=>{
+      if (window && !window.isDestroyed()) window.webContents.send('hunter:updates',updates.state());
+    });
+    const allowed=(event)=>event.sender===window?.webContents && event.senderFrame?.url===localPage &&
+      event.senderFrame===event.sender.mainFrame;
     ipcMain.handle('hunter:request',async (event,action,payload={})=>{
-      if (event.sender!==window?.webContents||event.senderFrame?.url!==localPage||!Object.hasOwn(commands,action)) return {error:'Ação indisponível.'};
+      if (!allowed(event) || !Object.hasOwn(commands,action)) return {error:'Ação indisponível.'};
+      if (accountService && !account) return {error:'Entre na sua conta para abrir o radar.'};
+      if (action==='state') return state();
+      if (accountBusy) return {error:'Aguarde a operação da conta terminar.'};
+      activeRequests++;
       try { return await commands[action](payload); }
       catch (error) { return {error:error.message||'A ação não foi concluída.'}; }
+      finally { activeRequests--; }
+    });
+    ipcMain.handle('hunter:account',async (event,action,payload={})=>{
+      if (!allowed(event) || !Object.hasOwn(accountCommands,action)) return {error:'Ação indisponível.'};
+      if (action==='state') return accountStatus();
+      const requiresAccount=['sync','import','signOut'].includes(action);
+      if (!accountService || accountBusy || requiresAccount!==!!account) return {error:'Esta ação da conta está indisponível.'};
+      accountBusy=true;
+      publishAccount();
+      try {
+        const result=await accountCommands[action](payload);
+        return action==='sendCode'?{email:result}:{};
+      } catch (error) { return {error:error.message || 'A ação da conta não foi concluída.'}; }
+      finally { accountBusy=false;publishAccount();arm(); }
+    });
+    ipcMain.handle('hunter:updates',async (event,action)=>{
+      if (!allowed(event) || !['state','check','install'].includes(action)) return {error:'Ação indisponível.'};
+      if (action==='install' && (running || importing || activeRequests || accountBusy)) {
+        return {error:'Aguarde a operação atual terminar para reiniciar.'};
+      }
+      if (action!=='state') await updates[action]?.();
+      return updates.state();
     });
     if (app.dock) app.dock.setIcon(appIcon());
     createWindow();
     createTray();
     arm();
-    powerMonitor.on('resume',()=>{if(!running){arm();publish();}});
+    if (accountService) {
+      accountService.restore().then((user)=>{if (user) setupAccount(user);})
+        .catch(()=>{}).finally(()=>{accountBusy=false;publishAccount();});
+      syncInterval=setInterval(()=>void syncAccount(),45000);
+    }
+    powerMonitor.on('resume',()=>{if(!running){arm();publish();}scheduleSync(0);});
   }).catch((error)=>{dialog.showErrorBox('Job Hunter',error.message);app.quit();});
 }

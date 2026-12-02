@@ -3,6 +3,8 @@
 /out/
 .env
 .env.*
+/release-config.json
+/supabase/.temp/
 *.log
 *.pdf
 *.zip

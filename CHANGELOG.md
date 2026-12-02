@@ -1,5 +1,12 @@
 # Histórico de mudanças
 
+## 0.6.0
+
+- Adicionou login por código de e-mail e pelo Google.
+- Sincroniza perfil, preferências do radar, vagas salvas e histórico de candidaturas por conta.
+- Adicionou a aba **Atualizações**, com notas por versão e download automático no instalador do Windows x64.
+- Adicionou importação opcional do histórico de quem já usava o aplicativo neste computador.
+
 ## 0.5.0 · 25 de novembro de 2026
 
 - Personalizou o radar por áreas, cargos, níveis, modalidades e várias localidades.

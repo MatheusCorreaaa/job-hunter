@@ -1,0 +1,22 @@
+appId: br.jobhunter.radar
+productName: Job Hunter
+files:
+  - "*.cjs"
+  - "!electron-builder*"
+  - "src/**"
+  - "CHANGELOG.md"
+  - "release-config.json"
+  - "package.json"
+artifactName: "Job-Hunter-Setup-${version}-${arch}.${ext}"
+win:
+  icon: src/assets/app-icon.ico
+  target: nsis
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+publish:
+  provider: github
+  owner: MatheusCorreaaa
+  repo: job-hunter

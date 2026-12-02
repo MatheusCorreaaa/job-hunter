@@ -50,7 +50,13 @@ Se já enviou o currículo por fora, use **Candidaturas → Registro manual** pa
 
 ![Tela de fontes e contas com o Firecrawl e a seleção dos portais consultados pelo radar](docs/imagens/fontes.png)
 
-O perfil, o currículo, as sessões dos portais e o histórico de candidaturas ficam neste computador. As consultas do radar usam fontes públicas. O envio de cada candidatura é feito por você no formulário do portal.
+Ao entrar em uma conta Job Hunter, o perfil, as preferências do radar, as vagas salvas e as candidaturas são sincronizados pelo Supabase. O PDF do currículo e as sessões dos portais ficam no computador. As consultas do radar usam fontes públicas. O envio de cada candidatura é feito por você no formulário do portal.
+
+## Conta e atualizações
+
+Nas versões configuradas com Supabase, use um código recebido por e-mail ou **Continuar com Google** na tela de entrada. Em **Meu perfil**, confira o estado da sincronização, importe o histórico da versão anterior quando disponível ou saia da conta.
+
+Na aba **Atualizações**, veja o que mudou em cada versão. A versão instalada pelo novo instalador do Windows x64 baixa as versões publicadas no GitHub em segundo plano e instala ao sair do Job Hunter. Quem usa o ZIP portátil precisa trocar para o instalador uma vez.
 
 ## Executar pelo código-fonte
 
@@ -73,6 +79,8 @@ node --test
 ```
 
 Ao empacotar para Windows, use `npm run brand:windows -- electron.exe "Job Hunter.exe"` na cópia extraída da distribuição oficial do Electron para aplicar o ícone do aplicativo.
+
+A execução pelo código-fonte funciona com os dados locais. Para habilitar contas e gerar o novo instalador, siga o [guia do Supabase e de publicação para Windows](docs/contas-e-atualizacoes.md).
 
 ## Atualizações
 

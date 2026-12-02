@@ -13,7 +13,33 @@
   <script defer src="renderer.js"></script>
 </head>
 <body>
-  <div class="app" id="app">
+  <main class="account-gate" id="accountGate" hidden>
+    <section class="account-intro">
+      <img src="assets/job-hunter-logo.webp" alt="Job Hunter" width="720" height="365">
+      <p>Suas preferências e candidaturas acompanham a sua conta.</p>
+    </section>
+    <section class="panel account-card">
+      <h1>Entre no Job Hunter</h1>
+      <p>Use seu e-mail para entrar ou criar uma conta.</p>
+      <form id="accountEmailForm" class="form">
+        <label>E-mail<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+        <button class="button primary" type="submit">Receber código</button>
+      </form>
+      <form id="accountCodeForm" class="form" hidden>
+        <p id="accountCodeHelp"></p>
+        <label>Código de acesso<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" required></label>
+        <button class="button primary" type="submit">Entrar</button>
+        <div class="account-actions">
+          <button type="button" class="button secondary" id="resendAccountCode">Reenviar código</button>
+          <button type="button" class="button secondary" id="changeAccountEmail">Trocar e-mail</button>
+        </div>
+      </form>
+      <div class="account-divider"><span>ou</span></div>
+      <button class="button secondary google-signin" type="button" id="googleSignIn">Continuar com Google</button>
+      <p class="account-feedback" id="accountFeedback" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+  <div class="app" id="app" hidden>
     <aside class="sidebar">
       <a class="brand" href="#radar" aria-label="Job Hunter, radar de vagas"><img class="brand-image" src="assets/job-hunter-logo.webp" alt="" width="720" height="365"></a>
       <nav aria-label="Menu principal">
@@ -25,6 +51,7 @@
         <button class="nav" data-page="profile"><span data-icon="user-round"></span>Meu perfil</button>
         <button class="nav" data-page="sources"><span data-icon="plug"></span>Fontes e contas</button>
         <button class="nav" data-page="settings"><span data-icon="settings-2"></span>Configurações</button>
+        <button class="nav" data-page="updates"><span data-icon="rotate-cw"></span>Atualizações<span id="updateBadge" class="nav-count" hidden>1</span></button>
       </nav>
       <div class="sidebar-foot">
         <div class="monitor"><span class="monitor-icon" data-icon="radio"></span><div><strong id="monitorTitle">Modo demonstração</strong><small id="monitorCopy">Conheça seu radar</small></div></div>
