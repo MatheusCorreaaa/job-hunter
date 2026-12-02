@@ -1,0 +1,94 @@
+name: Job Hunter para Windows
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore: ['docs/**', 'README.md']
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Instalar dependências e testar
+        run: |
+          npm ci
+          npm run check
+          node --test
+        shell: bash
+      - name: Conferir a configuração da versão pública
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          JOB_HUNTER_SUPABASE_URL: ${{ vars.JOB_HUNTER_SUPABASE_URL }}
+          JOB_HUNTER_SUPABASE_KEY: ${{ vars.JOB_HUNTER_SUPABASE_KEY }}
+        run: |
+          set -euo pipefail
+          expected="v$(node -p 'require("./package.json").version')"
+          test "$GITHUB_REF_NAME" = "$expected"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          node scripts/prepare-release.cjs --verify-provider
+      - name: Configurar o instalador de teste
+        if: github.ref_type != 'tag'
+        env:
+          JOB_HUNTER_SUPABASE_URL: https://exemplo.supabase.co
+          JOB_HUNTER_SUPABASE_KEY: sb_publishable_teste_instalador
+        run: node scripts/prepare-release.cjs
+      - name: Gerar e verificar o instalador
+        run: |
+          set -euo pipefail
+          npm run dist:windows
+          node scripts/check-installer.cjs
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows
+          path: |
+            dist/Job-Hunter-Setup-*.exe
+            dist/Job-Hunter-Setup-*.exe.blockmap
+            dist/latest.yml
+          if-no-files-found: error
+          retention-days: 7
+
+  publicar:
+    if: github.ref_type == 'tag'
+    needs: installer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador-windows
+          path: dist
+      - name: Publicar a versão e os arquivos de atualização
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes="$(mktemp)"
+          sed -n '/^## /,$p' CHANGELOG.md | awk 'NR > 1 && /^## / { exit } { print }' > "$notes"
+          version="$(printf '%s' "$GITHUB_REF_NAME" | cut -c2-)"
+          grep -Fq "## $version" "$notes"
+          if gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft' > "$RUNNER_TEMP/release-draft"; then
+            test "$(cat "$RUNNER_TEMP/release-draft")" = true
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Job Hunter $GITHUB_REF_NAME" --notes-file "$notes"
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist/Job-Hunter-Setup-*.exe dist/Job-Hunter-Setup-*.exe.blockmap dist/latest.yml --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

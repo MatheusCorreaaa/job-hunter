@@ -6,7 +6,7 @@ const iconPath = (name) => name==='job-hunter' ? 'assets/job-hunter-symbol.webp'
 const icon = (name, extra = '') => '<span class="icon ' + extra + '"><img src="' + iconPath(name) + '" alt=""></span>';
 const iconButton = (name, label, action, id = '', extra = '') => '<button class="icon-button ' + extra + '" data-action="' + action + '" data-id="' + esc(id) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' + icon(name) + '</button>';
 const normalize = (value) => String(value ?? '').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
-const pageNames = {radar:'Radar de vagas',saved:'Vagas salvas',applications:'Candidaturas',profile:'Meu perfil',sources:'Fontes e contas',settings:'Configurações'};
+const pageNames = {radar:'Radar de vagas',saved:'Vagas salvas',applications:'Candidaturas',profile:'Meu perfil',sources:'Fontes e contas',settings:'Configurações',updates:'Atualizações'};
 const sources = JOB_SOURCES;
 const radarSources=sources.filter((source)=>source.searchable!==false);
 const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -35,6 +35,11 @@ let toastTimer;
 const RESULT_BATCH_SIZE=30;
 let resultLimit=RESULT_BATCH_SIZE;
 const desktop = window.hunter;
+let accountInfo={enabled:false,signedIn:false};
+let unlocked=false;
+let portalOpen=false;
+let accountEmail='';
+let updatesInfo={stage:'unavailable',notes:[]};
 const dateFormatter=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'short',year:'numeric'});
 const timeFormatter=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 const dateLabel = (value) => value ? dateFormatter.format(new Date(value)) : 'Data indisponível';
@@ -147,6 +152,7 @@ function chrome() {
   const name = state.profile.name;
   $('#appVersion').textContent=state.version?'v'+state.version:'';
   $('#appVersion').hidden=!state.version;
+  $('#updateBadge').hidden=updatesInfo.stage!=='ready';
   $('#breadcrumb').textContent = pageNames[page];
   $('#userName').textContent = name;
   $('#initials').textContent = $('#topInitials').textContent = initials(name);
@@ -484,6 +490,7 @@ function radarPreferenceForm() {
 function profilePage() {
   const profile=state.profile;
   return title('Meu perfil','Atualize os dados usados para calcular a aderência das vagas.')+
+    accountPanel()+
     '<div class="settings-grid"><section class="panel"><h2>Formação e experiência</h2><form id="profileForm" class="form">'+
     '<label>Nome<input name="name" required maxlength="100" value="'+esc(profile.name)+'"></label>'+
     '<label>Curso<input name="course" maxlength="150" value="'+esc(profile.course)+'"></label>'+
@@ -494,6 +501,49 @@ function profilePage() {
     '<button class="button primary" type="submit">'+icon('check')+' Salvar perfil</button></form></section>'+
     '<section class="panel"><span class="stat-mark">'+icon('file-text')+'</span><h2>Currículo em PDF</h2><p>Selecione o arquivo para localizar e anexar seu currículo manualmente ao preencher uma candidatura.</p><p><strong>'+esc(profile.resumeName || 'Nenhum arquivo selecionado')+'</strong></p><button class="button secondary" data-action="resume">'+icon('upload')+' Selecionar PDF</button>'+
     (profile.resumeName?' <button class="button secondary" data-action="removeResume">Remover PDF</button>':'')+'</section></div>'+radarPreferenceForm();
+}
+
+function syncLabel() {
+  return {
+    idle:'Aguardando a primeira sincronização.',
+    working:'Sincronizando preferências e candidaturas…',
+    synced:'Preferências e candidaturas sincronizadas.',
+    error:'Dados salvos neste computador. A sincronização será tentada novamente.'
+  }[accountInfo.sync] || '';
+}
+
+function accountPanel() {
+  if (!accountInfo.signedIn) return '';
+  return '<section class="panel account-summary"><div><h2>Conta Job Hunter</h2><p>'+esc(accountInfo.email)+'</p>'+
+    '<p id="accountSyncStatus" role="status">'+esc(syncLabel())+'</p></div><div class="account-actions">'+
+    '<button class="button secondary" type="button" data-action="syncAccount">Sincronizar agora</button>'+
+    '<button class="button secondary" type="button" data-action="importAccountHistory"'+(accountInfo.canImport?'':' hidden')+'>Importar dados deste computador</button>'+
+    '<button class="button secondary" type="button" data-action="signOutAccount">'+icon('log-out')+' Sair da conta</button></div></section>';
+}
+
+function updateControls() {
+  const {stage,availableVersion,percent}=updatesInfo;
+  const lines={
+    idle:'O aplicativo verifica novas versões em segundo plano.',
+    checking:'Verificando novas versões…',
+    current:'Você está usando a versão mais recente.',
+    downloading:'Baixando a versão '+availableVersion+' em segundo plano.',
+    ready:'A versão '+availableVersion+' está pronta. Ela será instalada quando você sair do Job Hunter.',
+    error:'A atualização está temporariamente indisponível. Tente verificar novamente.',
+    unavailable:'A atualização automática está disponível no Job Hunter instalado com o instalador do Windows.'
+  };
+  const options=stage==='ready'?'<button class="button primary" data-action="installAppUpdate">Reiniciar e atualizar</button>':
+    ['idle','current','error'].includes(stage)?'<button class="button secondary" data-action="checkAppUpdates">Verificar agora</button>':'';
+  return '<div class="update-status"><div><h2>Versão instalada'+(state.version?' · '+esc(state.version):'')+'</h2><p>'+esc(lines[stage] || '')+'</p></div>'+options+'</div>'+
+    (stage==='downloading'?'<progress class="update-progress" aria-label="Progresso do download" max="100" value="'+Math.max(0,Math.min(100,Number(percent)||0))+'"></progress>':'');
+}
+
+function updatesPage() {
+  const notes=updatesInfo.notes.map((entry)=>'<article class="panel"><h2>'+esc(entry.title)+'</h2>'+
+    '<ul>'+entry.items.map((item)=>'<li>'+esc(item)+'</li>').join('')+'</ul></article>').join('');
+  return title('Atualizações','Veja o que mudou em cada versão do Job Hunter.')+
+    '<section class="panel" id="updateControls" aria-live="polite">'+updateControls()+'</section>'+
+    '<div class="update-list">'+notes+'</div>';
 }
 
 function sourceStatus(key) {
@@ -582,7 +632,7 @@ function render() {
   if (page==='radar' || page==='saved') {
     content.innerHTML=(page==='radar'?'<div id="radarOverview">'+hero()+'</div>':title(pageNames[page],'Oportunidades que você quer revisar.'))+board();
     results();
-  } else content.innerHTML={profile:profilePage,sources:sourcesPage,settings:settingsPage}[page]();
+  } else content.innerHTML={profile:profilePage,sources:sourcesPage,settings:settingsPage,updates:updatesPage}[page]();
 }
 
 function navigate(nextPage,id=null) {
@@ -610,8 +660,9 @@ function desktopRequired() {
 }
 
 function showBrowser(data) {
+  portalOpen=data.open;
   $('#browserBar').hidden=!data.open;
-  $('#app').hidden=data.open;
+  $('#app').hidden=data.open || !unlocked;
   let address='';
   try { const parsed=new URL(data.url); address=parsed.hostname+parsed.pathname; } catch {}
   $('#browserAddress').textContent=address || 'Carregando…';
@@ -628,6 +679,28 @@ function showBrowser(data) {
 
 async function action(name, id) {
   const job=jobById(id);
+  if (name==='checkAppUpdates' || name==='installAppUpdate') {
+    const result=await desktop.updates(name==='checkAppUpdates'?'check':'install');
+    if (result.error) throw new Error(result.error);
+    paintUpdates(result);
+    return;
+  }
+  if (name==='syncAccount' || name==='signOutAccount') {
+    await accountRequest(name==='syncAccount'?'sync':'signOut');
+    return;
+  }
+  if (name==='importAccountHistory') {
+    modal('Importar dados deste computador','<p>As preferências, vagas salvas e candidaturas locais serão adicionadas à conta '+esc(accountInfo.email)+'.</p>'+
+      '<button class="button primary" data-action="confirmAccountImport">Importar para minha conta</button>');
+    return;
+  }
+  if (name==='confirmAccountImport') {
+    await accountRequest('import');
+    $('#dialog').close();
+    render();
+    notify('Dados importados para sua conta');
+    return;
+  }
   if (name==='theme') {
     await request('updateTheme',{theme:isDark()?'light':'dark'});
     applyTheme();
@@ -950,7 +1023,101 @@ decorate();
 document.addEventListener('error',(event)=>{
   if (event.target instanceof HTMLImageElement && event.target.parentElement?.matches('.source-logo')) event.target.remove();
 },true);
+
+async function accountRequest(action,payload) {
+  const result=await desktop.account(action,payload);
+  if (result.error) throw new Error(result.error);
+  return result;
+}
+
+function accountForm(email='') {
+  accountEmail=email;
+  $('#accountEmailForm').hidden=!!email;
+  $('#accountCodeForm').hidden=!email;
+  $('#accountCodeHelp').textContent=email?'Digite o código enviado para '+email+'.':'';
+  $('#accountCodeForm').reset();
+  $(email?'#accountCodeForm input':'#accountEmailForm input').focus();
+}
+
+function paintAccount(updated) {
+  const wasUnlocked=unlocked;
+  const wasBusy=accountInfo.busy;
+  accountInfo=updated;
+  unlocked=!updated.enabled || updated.signedIn;
+  $('#accountGate').hidden=unlocked;
+  $('#app').hidden=!unlocked || portalOpen;
+  for (const control of document.querySelectorAll('#accountGate input,#accountGate button,.account-summary button')) {
+    control.disabled=!!updated.busy;
+  }
+  const status=$('#accountSyncStatus');
+  if (status) status.textContent=syncLabel();
+  const importButton=$('[data-action="importAccountHistory"]');
+  if (importButton) importButton.hidden=!updated.canImport;
+  if (unlocked && !wasUnlocked) {
+    $('#accountFeedback').textContent='';
+    request('state').then(()=>{if(unlocked) navigate('radar');}).catch((error)=>notify(error.message));
+  }
+  if (!unlocked && wasUnlocked) {
+    portalOpen=false;
+    state=defaults;
+    page='radar';
+    $('#content').replaceChildren();
+    $('#dialog').close();
+    $('#toast').hidden=true;
+    $('#accountEmailForm').reset();
+    $('#accountFeedback').textContent='';
+    accountForm();
+    applyTheme();
+  }
+  if (!unlocked && !updated.busy && (wasBusy || wasUnlocked)) {
+    $(accountEmail?'#accountCodeForm input':'#accountEmailForm input').focus();
+  }
+}
+
+function paintUpdates(updated) {
+  const newNotes=updatesInfo.notes.length!==updated.notes.length;
+  updatesInfo=updated;
+  $('#updateBadge').hidden=updated.stage!=='ready';
+  if (unlocked && page==='updates') {
+    if (newNotes) render();
+    else $('#updateControls').innerHTML=updateControls();
+  }
+}
+
+async function sendAccountCode(email) {
+  const feedback=$('#accountFeedback');
+  feedback.textContent='Solicitando seu código…';
+  try {
+    const result=await accountRequest('sendCode',{email});
+    accountForm(result.email);
+    feedback.textContent='Código enviado.';
+  } catch (error) { feedback.textContent=error.message; }
+}
+
+$('#accountEmailForm').addEventListener('submit',(event)=>{
+  event.preventDefault();
+  void sendAccountCode(new FormData(event.target).get('email'));
+});
+$('#resendAccountCode').addEventListener('click',()=>void sendAccountCode(accountEmail));
+$('#changeAccountEmail').addEventListener('click',()=>{
+  $('#accountFeedback').textContent='';
+  accountForm();
+});
+$('#accountCodeForm').addEventListener('submit',async (event)=>{
+  event.preventDefault();
+  const code=new FormData(event.target).get('code');
+  $('#accountFeedback').textContent='Confirmando seu código…';
+  try { await accountRequest('verify',{email:accountEmail,code}); }
+  catch (error) { $('#accountFeedback').textContent=error.message; }
+});
+$('#googleSignIn').addEventListener('click',async ()=>{
+  $('#accountFeedback').textContent='Conclua o login do Google no seu navegador.';
+  try { await accountRequest('google'); }
+  catch (error) { $('#accountFeedback').textContent=error.message; }
+});
+
 desktop?.onState((updated)=>{
+  if (!unlocked) return;
   state=updated;
   const overview=$('#radarOverview');
   if (page==='radar' && overview && !$('.dropdown.is-open')) {
@@ -973,5 +1140,11 @@ desktop?.onProgress((progress)=>{
   updateMonitor();
 });
 desktop?.onBrowser(showBrowser);
-desktop?.onRoute(navigate);
-request('state').then(render).catch((error)=>{render();notify(error.message);});
+desktop?.onRoute((route)=>{if(unlocked) navigate(route);});
+desktop?.onAccount(paintAccount);
+desktop?.onUpdates(paintUpdates);
+applyTheme();
+if (desktop) {
+  accountRequest('state').then(paintAccount).catch((error)=>notify(error.message));
+  desktop.updates('state').then(paintUpdates).catch(()=>{});
+} else paintAccount(accountInfo);
