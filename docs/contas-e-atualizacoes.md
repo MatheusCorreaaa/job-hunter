@@ -2,7 +2,7 @@
 
 ## Preparar o Supabase
 
-1. No **SQL Editor** do projeto, execute a [migração da tabela de sincronização](../supabase/migrations/202612020001_job_hunter_state.sql). A tabela usa políticas por usuário para que cada conta acesse apenas os próprios dados.
+1. Confira a [migração da tabela de sincronização](../supabase/migrations/20261203001007_job_hunter_state.sql) no histórico do Supabase. Ela já foi aplicada no projeto do Job Hunter. Para configurar um projeto novo, execute o SQL da migração. A tabela usa políticas por usuário para que cada conta acesse apenas os próprios dados.
 2. Em **Authentication → Sign In / Providers**, habilite o cadastro por e-mail. Em **Authentication → Email Templates**, coloque `{{ .Token }}` no modelo **Magic Link** e mantenha a instrução para digitar o código no aplicativo. Configure SMTP para entregar mensagens a usuários externos.
 3. No Google Cloud, cadastre um cliente OAuth do tipo **Aplicativo da Web** com a URL de callback do Supabase. A tela do provedor Google no Supabase mostra o endereço exato. Em **Authentication → Sign In / Providers → Google**, informe o ID e o segredo do cliente e ative o provedor. Configure o público da tela de consentimento para as contas que poderão entrar.
 4. Em **Authentication → URL Configuration → Redirect URLs**, adicione `http://127.0.0.1:*/job-hunter/auth/callback/*`. O Job Hunter abre o Google no navegador padrão e recebe a autorização em uma porta temporária deste computador.
