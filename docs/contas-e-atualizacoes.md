@@ -3,9 +3,18 @@
 ## Preparar o Supabase
 
 1. Confira a [migração da tabela de sincronização](../supabase/migrations/20261203001007_job_hunter_state.sql) no histórico do Supabase. Ela já foi aplicada no projeto do Job Hunter. Para configurar um projeto novo, execute o SQL da migração. A tabela usa políticas por usuário para que cada conta acesse apenas os próprios dados.
-2. Em **Authentication → Sign In / Providers**, habilite o cadastro por e-mail. Em **Authentication → Email Templates**, coloque `{{ .Token }}` no modelo **Magic Link** e mantenha a instrução para digitar o código no aplicativo. Configure SMTP para entregar mensagens a usuários externos.
+2. Em **Authentication → Sign In / Providers**, habilite o cadastro por e-mail. Configure o SMTP em **Authentication → Emails → SMTP Settings** para entregar mensagens a usuários externos.
 3. No Google Cloud, cadastre um cliente OAuth do tipo **Aplicativo da Web** com a URL de callback do Supabase. A tela do provedor Google no Supabase mostra o endereço exato. Em **Authentication → Sign In / Providers → Google**, informe o ID e o segredo do cliente e ative o provedor. Configure o público da tela de consentimento para as contas que poderão entrar.
 4. Em **Authentication → URL Configuration → Redirect URLs**, adicione `http://127.0.0.1:*/job-hunter/auth/callback/*`. O Job Hunter abre o Google no navegador padrão e recebe a autorização em uma porta temporária deste computador.
+
+### Modelos de código por e-mail
+
+Em **Authentication → Emails → Templates**, use `{{ .Token }}` no corpo dos dois modelos e oriente a pessoa a digitar o código no Job Hunter.
+
+- **Confirm sign up** para o primeiro cadastro ou para endereços ainda sem confirmação.
+- **Magic link or OTP** para quem já confirmou o e-mail.
+
+Ao usar `onboarding@resend.dev`, o Resend só entrega ao endereço da conta Resend. Para atender usuários externos, verifique um domínio no provedor SMTP e configure um remetente desse domínio.
 
 Consulte as orientações oficiais sobre [códigos por e-mail](https://supabase.com/docs/guides/auth/auth-email-passwordless), [SMTP](https://supabase.com/docs/guides/auth/auth-smtp), [login com Google](https://supabase.com/docs/guides/auth/social-login/auth-google) e [URLs de redirecionamento](https://supabase.com/docs/guides/auth/redirect-urls).
 
