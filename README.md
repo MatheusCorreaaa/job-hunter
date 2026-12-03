@@ -12,8 +12,8 @@ Aplicativo desktop para descobrir vagas de diferentes áreas e acompanhar candid
 
 | Plataforma | Como abrir |
 | --- | --- |
-| **Windows x64** | Baixe o ZIP de Windows, extraia a pasta inteira e abra o executável do Job Hunter. |
-| **macOS e Linux** | Baixe o pacote correspondente, extraia e rode `bash "Abrir Job Hunter.sh"` na pasta extraída. A primeira execução baixa o Electron. |
+| **Windows x64** | Execute o instalador da v0.6.0. Quem usa o ZIP portátil faz essa migração uma vez para receber as próximas versões pelo aplicativo. [Baixar instalador](https://github.com/MatheusCorreaaa/job-hunter/releases/download/v0.6.0/Job-Hunter-Setup-0.6.0-x64.exe) |
+| **macOS e Linux** | Baixe o ZIP portátil da versão 0.5.0, extraia e rode `bash "Abrir Job Hunter.sh"` na pasta extraída. A primeira execução baixa o Electron. |
 
 Consulte o [guia do pacote](release/LEIA-ME.md) para ver os requisitos de cada plataforma e como trocar de versão.
 
