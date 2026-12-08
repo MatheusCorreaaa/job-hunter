@@ -1,8 +1,9 @@
 'use strict';
 
+const {createHash}=require('node:crypto');
 const JOB_SOURCES=require('./src/sources.js');
-const {publicUrl:url,JOB_MODES:MODES,searchText,searchList}=require('./src/workflow.js');
-const {place,coverageAllows}=require('./geography.cjs');
+const {publicUrl:url,JOB_MODES:MODES,JOB_TYPES,searchText,searchList}=require('./src/workflow.js');
+const {place,coverageAllows,authorizationNotes}=require('./geography.cjs');
 
 const DAY = 86400000;
 const TIME_ZONE = 'America/Sao_Paulo';
@@ -159,9 +160,56 @@ function sourceForUrl(address) {
   const hostname=address.hostname;
   if (gupyHost(hostname)) return JOB_SOURCES.find((source)=>source.id==='gupy');
   return JOB_SOURCES.find((source)=>{
+    if (!source.url) return false;
     const domains=source.domains || [new URL(source.url).hostname.replace(/^(?:www|br)\./,'')];
     return domains.some((host)=>hostname===host || hostname.endsWith('.'+host));
   });
+}
+
+function matchesDefaultArea(title,isIntern,listing) {
+  const relatedDuties=/\b(?:desenvolver|desenvolvimento|programacao|implementacao|codificar)\b[^.!?]{0,72}\b(?:software|aplicac|scripts|codigo|sistemas|automac|apis?)/.test(listing);
+  return relevant.test(title) ||
+    (isIntern && /\b(tecnologia|ti|informatica|inovacao|desenvolvimento|acelera|dados)\b/.test(title) && relatedDuties);
+}
+
+function museJobToJob(row,user,settings,now=Date.now()) {
+  const sourceUrl=canonical(row.source_url);
+  const applyUrl=url(row.apply_url)?.href;
+  const title=text(row.title);
+  const validThrough=full(row.valid_through) || null;
+  if (!sourceUrl || !applyUrl || !title || !JOB_TYPES.includes(row.type) || !MODES.includes(row.mode) ||
+      !fresh(row.published_at,now) || (validThrough && (!Number.isFinite(Date.parse(validThrough)) || expired(validThrough,now)))) return null;
+  const radar=settings.radar;
+  const classified=jobLevels(title);
+  const levels=classified[0]==='Outro' ? [row.type] : classified;
+  const type=levels[0];
+  const heading=norm(title);
+  const description=text(row.description);
+  const lines=(items)=>Array.isArray(items)?items.map(text).filter(Boolean):[];
+  const required=lines(row.required);
+  const preferred=lines(row.preferred);
+  const location=text(row.location);
+  const listing=norm([description,...required,...preferred,location].join(' '));
+  const isIntern=type==='Estágio';
+  if (!radar && (senior.test(heading) || excluded.test(heading) || (!isIntern && type!=='Júnior') ||
+      !matchesDefaultArea(heading,isIntern,listing))) return null;
+
+  const workplaceType={Remoto:'remote',Híbrido:'hybrid',Presencial:'on-site'}[row.mode];
+  const posting=row.mode==='Remoto'?{applicantLocationRequirements:location || undefined}:
+    {jobLocation:[location,[text(row.city),text(row.state)].filter(Boolean).join(', ')].filter(Boolean)};
+  if (row.mode==='Remoto' && !location) return null;
+  const locality=place(posting,{workplaceType},listing,radar);
+  if (!locality || locality.mode!==row.mode) return null;
+
+  const job={
+    id:createHash('sha256').update(sourceUrl).digest('hex').slice(0,24),
+    title,company:text(row.company) || 'Empresa não informada',type,levels,channel:'Muse',...locality,
+    sourceUrl,applyUrl,publishedAt:row.published_at,validThrough,required,preferred,description,
+    workEligibility:locality.regionKey==='international'?authorizationNotes([description,...required,...preferred]):[]
+  };
+  if (!coverageAllows(job,settings)) return null;
+  const match=radar?fitRadar(job,user,radar,now):fit(job,user,now);
+  return match?{...job,...match,description:description.slice(0,460)}:null;
 }
 
 function manualJobDetails(entry,user,now=Date.now()) {
@@ -204,5 +252,5 @@ function nextDaily(time, now=Date.now()) {
 
 module.exports={
   DAY,profile,MODES,url,text,norm,full,fresh,expired,canonical,senior,junior,internship,relevant,excluded,
-  skills,gupyHost,fit,fitRadar,jobLevels,careerTerms,areaMatches,sourceForUrl,manualJobDetails,fingerprints,localDate,nextDaily,coverageAllows
+  skills,gupyHost,fit,fitRadar,jobLevels,careerTerms,areaMatches,sourceForUrl,manualJobDetails,museJobToJob,matchesDefaultArea,fingerprints,localDate,nextDaily,coverageAllows
 };

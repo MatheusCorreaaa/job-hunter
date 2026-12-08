@@ -52,6 +52,8 @@ Se já enviou o currículo por fora, use **Candidaturas → Registro manual** pa
 
 Ao entrar em uma conta Job Hunter, o perfil, as preferências do radar, as vagas salvas e as candidaturas são sincronizados pelo Supabase. O PDF do currículo e as sessões dos portais ficam no computador. As consultas do radar usam fontes públicas. O envio de cada candidatura é feito por você no formulário do portal.
 
+Quando a ponte Muse está configurada para a sua conta, as vagas recebidas passam pelos filtros do radar durante a sincronização. [Configuração e contrato da ponte Muse](supabase/README.md)
+
 ## Conta e atualizações
 
 Nas versões configuradas com Supabase, use um código recebido por e-mail ou **Continuar com Google** na tela de entrada. Em **Meu perfil**, confira o estado da sincronização, importe o histórico da versão anterior quando disponível ou saia da conta.

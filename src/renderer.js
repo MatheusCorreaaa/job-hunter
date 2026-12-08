@@ -8,11 +8,13 @@ const iconButton = (name, label, action, id = '', extra = '') => '<button class=
 const normalize = (value) => String(value ?? '').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
 const pageNames = {radar:'Radar de vagas',saved:'Vagas salvas',applications:'Candidaturas',profile:'Meu perfil',sources:'Fontes e contas',settings:'Configurações',updates:'Atualizações'};
 const sources = JOB_SOURCES;
+const applicationPortals=sources.filter((source)=>source.url);
 const radarSources=sources.filter((source)=>source.searchable!==false);
 const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
 const isDark = () => state.settings.theme === 'dark' || (state.settings.theme !== 'light' && systemDark.matches);
 const sourceFor = (name) => sources.find((source)=>normalize(source.name)===normalize(name));
-const sourceImage = (source) => '<span class="source-logo" data-fallback="'+esc(initials(source.name))+'" aria-hidden="true"><img src="assets/sources/'+esc(source.logo)+'" alt=""></span>';
+const sourceImage = (source) => '<span class="source-logo" data-fallback="'+esc(initials(source.name))+'" aria-hidden="true">'+
+  (source.logo?'<img src="assets/sources/'+esc(source.logo)+'" alt="">':'')+'</span>';
 
 const defaults = {
   demo:true, jobs:[], hiddenJobIds:[], saved:['demo-1'], applications:{}, manualApplications:[], alerts:[], profile:INITIAL_PROFILE,
@@ -370,7 +372,7 @@ function manualApplicationsPage() {
   const record=records.find((entry)=>entry.id===selectedManual);
   const value=(field)=>esc(record?.[field] || '');
   const lines=(field)=>esc((record?.[field] || []).join('\n'));
-  const portalOptions=[['','Detectar pelo link'],...sources.map(({id,name})=>[id,name])];
+  const portalOptions=[['','Detectar pelo link'],...applicationPortals.map(({id,name})=>[id,name])];
   return '<div class="settings-grid manual-applications"><section class="panel">'+
     '<div class="manual-panel-heading"><h2>Candidaturas cadastradas</h2>'+
     '<button class="button secondary" type="button" data-manual-entry="">'+icon('file-text')+' Nova candidatura</button></div>'+
@@ -424,6 +426,7 @@ function details(job) {
   const expired=!job.manual && !isRecent(job);
   const application=job.manual?job:trackingFor(job.id);
   const badge=job.manual?'<span class="pill">'+icon('clipboard-list')+' Registro manual</span>':
+    job.channel==='Muse' && !expired?'<span class="pill">'+icon('sparkles')+' Recebida do Muse</span>':
     '<span class="pill '+(job.demo || expired?'amber':'green')+'">'+icon(job.demo?'flask-conical':expired?'clock-3':'badge-check')+
     (job.demo?' Vaga de exemplo':expired?' Fora do período de busca':' Verificada na fonte')+'</span>';
   const actions=job.manual?(job.site?iconButton('copy','Copiar link da vaga','copy',job.id):''):
@@ -581,6 +584,9 @@ function sourceStatus(key) {
 function sourcesPage() {
   const enabled=state.settings.sourceIds || defaults.settings.sourceIds;
   const totals=state.status.totals;
+  const muse=sources.find((source)=>source.id==='muse');
+  const museMessages={ok:'Sincronizada',unavailable:'Ponte ainda indisponível no servidor',error:'Falha na última sincronização'};
+  const museMessage=museMessages[state.status.muse] || 'As vagas são sincronizadas com a sua conta quando o radar está ativo.';
   return title('Fontes e contas','Escolha onde o radar busca vagas e abra os portais para se candidatar.')+
     '<div class="settings-grid sources-grid"><section class="panel"><h2>Busca de vagas</h2>'+
     (totals?'<p class="scan-summary">Última busca · '+totals.reviewed+(totals.reviewed===1?' anúncio avaliado':' anúncios avaliados')+' · '+totals.confirmed+' com situação confirmada · '+totals.matched+(totals.matched===1?' compatível':' compatíveis')+'</p>':'')+
@@ -590,11 +596,12 @@ function sourcesPage() {
     '<div class="web-source"><span class="stat-mark">'+icon('globe')+'</span><div>'+
     '<label class="check"><input type="checkbox" name="firecrawl"'+checked(state.settings.firecrawl)+'> Firecrawl automático</label>'+
     '<p>Pesquisa pública sem chave de API, sujeita ao limite do serviço.</p>'+sourceStatus('firecrawl')+'</div></div>'+
+    '<div class="web-source">'+sourceImage(muse)+'<div><strong>'+esc(muse.name)+'</strong><p>'+esc(museMessage)+'</p></div></div>'+
     '<fieldset class="source-options"><legend>Portais pesquisados</legend><p class="portal-count">'+radarSources.filter((source)=>enabled.includes(source.id)).length+' de '+radarSources.length+' portais selecionados</p>'+
     radarSources.map((source)=>'<div class="source-row"><label class="source-check"><input type="checkbox" name="source" value="'+source.id+'"'+checked(enabled.includes(source.id))+'>'+sourceImage(source)+'<span>'+esc(source.name)+'</span></label>'+sourceStatus(source.id)+'</div>').join('')+
     '</fieldset><button type="submit" class="button primary">'+icon('check')+' Salvar fontes</button></form></section>'+
     '<section class="panel"><h2>Portais de candidatura</h2><p>Abra um portal para entrar na sua conta e preencher os formulários disponíveis.</p>'+
-    sources.map((source)=>'<div class="source-row">'+sourceImage(source)+'<div><strong>'+esc(source.name)+'</strong><p>'+esc(source.description)+'</p></div><button class="button secondary" data-action="portal" data-id="'+source.id+'" aria-label="Abrir '+esc(source.name)+'">Abrir</button></div>').join('')+
+    applicationPortals.map((source)=>'<div class="source-row">'+sourceImage(source)+'<div><strong>'+esc(source.name)+'</strong><p>'+esc(source.description)+'</p></div><button class="button secondary" data-action="portal" data-id="'+source.id+'" aria-label="Abrir '+esc(source.name)+'">Abrir</button></div>').join('')+
     '<hr><button class="button secondary" data-action="clearSessions">'+icon('log-out')+' Encerrar sessões locais</button></section></div>';
 }
 

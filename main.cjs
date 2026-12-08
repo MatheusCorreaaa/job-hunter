@@ -1,7 +1,7 @@
 'use strict';
 
 const {app,BrowserWindow,WebContentsView,Tray,Menu,Notification,dialog,ipcMain,session,nativeImage,nativeTheme,safeStorage,clipboard,shell,powerMonitor,utilityProcess}=require('electron');
-const {url,fingerprints,profile,MODES,coverageAllows,fresh,expired,localDate,manualJobDetails,careerTerms,fitRadar}=require('./job-model.cjs');
+const {DAY,url,fingerprints,profile,MODES,coverageAllows,fresh,expired,localDate,manualJobDetails,museJobToJob,careerTerms,fitRadar}=require('./job-model.cjs');
 const {readFileSync,writeFileSync,renameSync,existsSync,statSync,mkdirSync}=require('node:fs');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
@@ -50,6 +50,7 @@ let syncStatus='idle';
 let syncTimer;
 let syncInterval;
 let syncTask;
+let museStatus=null;
 let activeRequests=0;
 let updates;
 const nativeAlerts=new Set();
@@ -108,7 +109,7 @@ function state() {
     manualApplications:data.manualApplications.map((entry)=>manualJobDetails(entry,data.profile)),profile:data.profile,settings:data.settings,
     hiddenJobIds:[...data.dismissed.filter((key)=>key.startsWith('demo-')),
       ...(dismissed.size?data.jobs.filter((job)=>fingerprints(job).some((key)=>dismissed.has(key))).map((job)=>job.id):[])],
-    status:{running,lastRun:data.status.lastRun,nextRun:data.status.nextRun,scheduledRuns,sources:data.status.sources,sourceIssues:data.status.sourceIssues,sourceCounts:data.status.sourceCounts,totals:data.status.totals,progress:searchProgress}
+    status:{running,lastRun:data.status.lastRun,nextRun:data.status.nextRun,scheduledRuns,sources:data.status.sources,sourceIssues:data.status.sourceIssues,sourceCounts:data.status.sourceCounts,totals:data.status.totals,progress:searchProgress,muse:museStatus}
   };
 }
 
@@ -161,6 +162,15 @@ function displayAlert(entry) {
   try { notification.show(); } catch { nativeAlerts.delete(notification); }
 }
 
+function newJobsAlert(jobs,now=Date.now()) {
+  const ids=new Set(jobs.map((job)=>job.id));
+  const found=data.jobs.filter((job)=>ids.has(job.id) && !activeApplication(data.applications[job.id]) &&
+    fresh(job.publishedAt,now) && !expired(job.validThrough,now)).sort((a,b)=>b.score-a.score);
+  if (!found.length) return null;
+  const top=found.slice(0,3).map((job)=>job.company+' · '+job.title+' ('+job.score+'%)').join('\n');
+  return alertUser(found.length+(found.length===1?' nova vaga qualificada':' novas vagas qualificadas'),top,'jobs',found.map((job)=>job.id));
+}
+
 function mergeJobs(result,now=Date.now()) {
   const history=new Set(data.seen);
   const dismissed=new Set(data.dismissed);
@@ -185,6 +195,12 @@ function mergeJobs(result,now=Date.now()) {
     let existing=jobs.length;
     for (const key of keys) {
       for (const index of indexes.get(key) || []) existing=Math.min(existing,index);
+    }
+    if (existing<jobs.length && job.channel==='Muse' && jobs[existing].channel!=='Muse') {
+      for (const key of keys) history.add(key);
+      continue;
+    }
+    for (const key of keys) {
       discovered.add(key);
     }
     if (existing<jobs.length) {
@@ -274,7 +290,7 @@ async function run(scheduled=false) {
     if (progress.job) pendingJobs.push(progress.job);
     if (!progressTimer && visibleWindow()) progressTimer=setTimeout(showProgress,600);
   }
-  const previous=data.jobs.filter((job)=>fresh(job.publishedAt,began) && !expired(job.validThrough,began));
+  const previous=data.jobs.filter((job)=>job.channel!=='Muse' && fresh(job.publishedAt,began) && !expired(job.validThrough,began));
   try { result=await scanInWorker({settings,user,key,previous,now:began},onProgress); }
   catch { result={jobs:[],closedUrls:[],blocked:true,partial:true}; }
   clearTimeout(progressTimer);
@@ -301,12 +317,8 @@ async function run(scheduled=false) {
   for (const job of mergeJobs({...result,jobs:result.jobs.filter((item)=>coverageAllows(item,data.settings))})) {
     discoveredJobs.set(job.id,job);
   }
-  const found=data.jobs.filter((job)=>discoveredJobs.has(job.id) && !activeApplication(data.applications[job.id]) &&
-    fresh(job.publishedAt,stamp) && !expired(job.validThrough,stamp)).sort((a,b)=>b.score-a.score);
-  if (found.length) {
-    const top=found.slice(0,3).map((job)=>job.company+' · '+job.title+' ('+job.score+'%)').join('\n');
-    notifications.push(alertUser(found.length+(found.length===1?' nova vaga qualificada':' novas vagas qualificadas'),top,'jobs',found.map((job)=>job.id)));
-  }
+  const found=newJobsAlert([...discoveredJobs.values()],stamp);
+  if (found) notifications.push(found);
   if (result.blocked) {
     data.status.failures++;
     data.status.firstFailure ||= stamp;
@@ -502,7 +514,7 @@ function startApplication(id) {
 }
 
 function updateManualApplication(payload) {
-  if (payload.portalId && !JOB_SOURCES.some((source)=>source.id===payload.portalId)) throw new Error('Selecione um portal válido.');
+  if (payload.portalId && !JOB_SOURCES.some((source)=>source.id===payload.portalId && source.url)) throw new Error('Selecione um portal válido.');
   const previous=data.manualApplications;
   data.manualApplications=saveManualApplication(previous,payload);
   try { return commit(); }
@@ -544,6 +556,31 @@ function scheduleSync(delay=650) {
   syncTimer=setTimeout(()=>void syncAccount(),delay);
 }
 
+async function pullMuseJobs(current) {
+  if (account!==current || data.demo) return;
+  let rows;
+  try {
+    rows=await accountService.readMuseJobs(current.id,new Date(Date.now()-30*DAY).toISOString());
+  } catch (error) {
+    if (account!==current || data.demo) return;
+    const status=['42P01','PGRST205'].includes(error.code)?'unavailable':'error';
+    if (museStatus!==status) { museStatus=status; publish(); }
+    return;
+  }
+  if (account!==current || data.demo) return;
+  const now=Date.now();
+  const jobs=rows.map((row)=>museJobToJob(row,data.profile,data.settings,now)).filter(Boolean);
+  const oldJobs=data.jobs;
+  const oldSeen=data.seen;
+  const statusChanged=museStatus!=='ok';
+  museStatus='ok';
+  const notice=newJobsAlert(mergeJobs({jobs,closedUrls:[]},now),now);
+  const jobsChanged=!isDeepStrictEqual(oldJobs,data.jobs);
+  if (notice || jobsChanged || !isDeepStrictEqual(oldSeen,data.seen)) save();
+  if (statusChanged || jobsChanged || notice) publish();
+  if (notice) displayAlert(notice);
+}
+
 function syncAccount() {
   if (syncTask) return syncTask;
   const current=account;
@@ -566,6 +603,8 @@ function syncAccount() {
       if (result.pending) scheduleSync();
     })
     .catch(()=>{if (account===current) syncStatus='error';})
+    .then(()=>{publishAccount();return pullMuseJobs(current);})
+    .catch(()=>{if (account===current && !data.demo) {museStatus='error';publish();}})
     .finally(()=>{syncTask=null;publishAccount();});
   return syncTask;
 }
@@ -581,6 +620,7 @@ function setupAccount(user) {
   statePath=path.join(accountDir,'hunter.json');
   data=readState(statePath,freshData);
   account={id:user.id,email:user.email || '',baseline:syncSnapshot(freshData)};
+  museStatus=null;
   arm();
   publish();
   scheduleSync(0);
@@ -614,6 +654,7 @@ const accountCommands={
     finally {
       if (browser) closeBrowser();
       account=null;
+      museStatus=null;
       portalSession=null;
       nativeAlerts.forEach((notification)=>notification.close());
       syncStatus='idle';
@@ -728,7 +769,7 @@ const commands={
       return page;
     }
     const source=JOB_SOURCES.find((entry)=>entry.id===portal);
-    if (source) return openBrowser(source.url);
+    if (source?.url) return openBrowser(source.url);
     throw new Error('Vaga ou portal indisponível.');
   },
   openManualSite:({id})=>{

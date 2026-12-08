@@ -1,0 +1,39 @@
+# Ponte Muse no Job Hunter
+
+O Muse envia vagas para uma Edge Function do Supabase. O Job Hunter lê `muse_jobs` durante a sincronização da conta, com o radar real ativo. As preferências do perfil determinam quais vagas aparecem, e o app calcula a aderência localmente. As vagas entram na sincronização de histórico quando são salvas ou têm candidatura registrada.
+
+O Muse deve conferir o anúncio original antes do envio. Para vagas remotas, informe em `location` a região de onde o candidato pode trabalhar, como `Brasil`, `Portugal` ou `América Latina`. Em vagas presenciais e híbridas, informe a cidade e o estado ou país. Veja o [exemplo de envio](examples/muse-jobs.json).
+
+## Configuração no Supabase
+
+1. Vincule o projeto com `supabase link --project-ref <ref-do-projeto>` e aplique a migration com `supabase db push`.
+2. Copie o UUID da conta que vai receber vagas em **Authentication → Users**. Configure `MUSE_INGEST_USER_ID` com esse UUID e `MUSE_INGEST_SECRET` com um segredo gerado por `openssl rand -hex 32`. Use **Edge Functions → Secrets** no painel ou `supabase secrets set --env-file <arquivo-local-protegido>`.
+3. Publique com `supabase functions deploy muse-jobs-ingest`. O `config.toml` desabilita a exigência de JWT para esta função. O servidor autentica cada requisição com o segredo e valida a conta de destino antes de consultar a tabela.
+4. Configure no Muse a URL da função, o UUID da conta autorizada e o segredo por um canal seguro.
+
+O segredo e a chave de serviço ficam fora do repositório. O aplicativo lê a tabela com a sessão normal da conta, e o RLS permite que cada usuário veja somente as próprias vagas.
+
+## Contrato e teste
+
+A função atende em `https://<ref-do-projeto>.supabase.co/functions/v1/muse-jobs-ingest`. Configure `MUSE_URL`, `MUSE_USER_ID` e `MUSE_INGEST_SECRET` na sua sessão local e rode os exemplos na raiz do repositório. O teste de envio registrará uma vaga na conta indicada. Use uma conta de teste e um anúncio real que você verificou.
+
+```bash
+jq --arg id "$MUSE_USER_ID" --arg published "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  '.user_id = $id | .jobs[0].published_at = $published' supabase/examples/muse-jobs.json |
+curl -fsS "$MUSE_URL" \
+  -H "x-muse-secret: $MUSE_INGEST_SECRET" \
+  -H 'Content-Type: application/json' \
+  --data-binary @-
+```
+
+Troque as URLs fictícias do exemplo e use a data real do anúncio ao enviar vagas. O POST aceita lotes de até 50 e responde com `inserted`, `updated`, `skipped` e `errors`. A primeira gravação conta como inserção, e repetir a mesma URL canônica conta como atualização.
+
+```bash
+curl -fsS -G "$MUSE_URL" \
+  -H "x-muse-secret: $MUSE_INGEST_SECRET" \
+  --data-urlencode "user_id=$MUSE_USER_ID"
+```
+
+O GET lista `source_urls` publicadas nos últimos 30 dias. Quando `next_offset` vier preenchido, passe esse valor em `offset` para buscar a página seguinte. O Muse pode usar as URLs para enviar só as novas vagas. O banco também deduplica por conta e URL.
+
+Rode `npm run check` e `node --test` para validar o código do aplicativo e o contrato HTTP da ponte.
