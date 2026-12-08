@@ -12,7 +12,7 @@ Aplicativo desktop para descobrir vagas de diferentes áreas e acompanhar candid
 
 | Plataforma | Como abrir |
 | --- | --- |
-| **Windows x64** | Execute o instalador da v0.6.0. Quem usa o ZIP portátil faz essa migração uma vez para receber as próximas versões pelo aplicativo. [Baixar instalador](https://github.com/MatheusCorreaaa/job-hunter/releases/download/v0.6.0/Job-Hunter-Setup-0.6.0-x64.exe) |
+| **Windows x64** | Baixe o instalador da versão mais recente. Quem usa o ZIP portátil faz essa migração uma vez para receber as próximas versões pelo aplicativo. [Versões para Windows](https://github.com/MatheusCorreaaa/job-hunter/releases/latest) |
 | **macOS e Linux** | Baixe o ZIP portátil da versão 0.5.0, extraia e rode `bash "Abrir Job Hunter.sh"` na pasta extraída. A primeira execução baixa o Electron. |
 
 Consulte o [guia do pacote](release/LEIA-ME.md) para ver os requisitos de cada plataforma e como trocar de versão.
@@ -46,7 +46,7 @@ Se já enviou o currículo por fora, use **Candidaturas → Registro manual** pa
 - **Fontes.** O radar combina consultas públicas aos portais selecionados com busca por palavras-chave via Firecrawl. A busca pública do Firecrawl funciona sem chave de API e está sujeita aos limites do serviço.
 - **Verificação.** Para entrar no radar, a vaga deve ter sido publicada nos últimos 30 dias e ter uma página original e um caminho de candidatura verificáveis.
 - **Horários.** O app consulta as fontes às **08h, 16h e 22h**, no horário de Brasília, enquanto estiver em execução. Em **Configurações**, você pode conferir a próxima rodada. O radar notifica novas correspondências e sinaliza falhas persistentes na busca.
-- **Portais.** Em **Fontes e contas**, você escolhe o que consultar e confere o estado da última busca. Catho e 99jobs ficam em **Portais de candidatura** para acesso manual.
+- **Portais.** Em **Fontes e contas**, confira quantos anúncios foram avaliados, tiveram a situação confirmada e combinaram com o perfil. Quando um portal recusa ou limita a consulta automática, o radar mantém as outras fontes em busca. Catho e 99jobs ficam em **Portais de candidatura** para acesso manual.
 
 ![Tela de fontes e contas com o Firecrawl e a seleção dos portais consultados pelo radar](docs/imagens/fontes.png)
 

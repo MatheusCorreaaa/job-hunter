@@ -117,7 +117,8 @@ function place(posting, candidate, listing, radar) {
       const label=countryCode(selection)?regionNames.of(countryCode(selection)):selection;
       if (matchesLocation(listing.match(exclusion)?.[1],label)) return false;
       if (restricted && !matchesLocation(restricted,label)) return false;
-      if (unrestricted || labels.some((target)=>matchesLocation(target,label))) return true;
+      if (unrestricted || labels.some((target)=>matchesLocation(target,label)) ||
+          (countryCode(label)==='BR' && targets.some(targetCoversBrazil))) return true;
       if (labels.length) return false;
       return matchesLocation(restricted || explicit,label) ||
         (!restricted && (addresses.some((address)=>matchesLocation(placeLabel(address),label)) ||
@@ -165,4 +166,8 @@ function authorizationNotes(lines) {
   ))].slice(0,5);
 }
 
-module.exports={place,coverageAllows,authorizationNotes};
+function brazilianCities(locations) {
+  return [...new Set(addressesOf({jobLocation:locations}).filter(({country,city})=>country==='BR' && city).map(({city})=>city))];
+}
+
+module.exports={place,coverageAllows,authorizationNotes,brazilianCities};

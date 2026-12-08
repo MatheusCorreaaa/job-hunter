@@ -9,7 +9,7 @@ const {
 }=require('./job-model.cjs');
 const JOB_SOURCES=require('./src/sources.js');
 const {searchText}=require('./src/workflow.js');
-const {place,coverageAllows,authorizationNotes} = require('./geography.cjs');
+const {place,coverageAllows,authorizationNotes,brazilianCities} = require('./geography.cjs');
 const {fetch: httpFetch,EnvHttpProxyAgent} = require('undici');
 const {getCACertificates,setDefaultCACertificates} = require('node:tls');
 
@@ -27,6 +27,12 @@ const closed = /(?:vaga (?:encerrada|expirada|indisponivel|fechada|preenchida)|i
 const optional = /(?:^|\b)(?:diferencia(?:l|is)|desejave(?:l|is)|nice to have|preferred|bonus points|sera um plus|pontos extras|nao obrigatorio)(?:\b|$)/;
 const requirementHeading = /^(?:requisitos(?: e qualificacoes| necessarios| obrigatorios)?|formacao e experiencias desejaveis|qualificacoes|qualifications|requirements(?: and qualifications)?|minimum qualifications|what we (?:require|are looking for|expect)|your (?:skills|profile)|perfil pretendido|o que (?:voce precisa|buscamos|esperamos)|necessario|what you(?:'ll)? need|o que esperamos de voce)(?:\s*:|\s*$)/;
 const neutralHeading = /^(?:responsabilidades|atividades|atribuicoes|beneficios|informacoes adicionais|etapas do processo|sobre |descricao|responsibilities|what you.ll do|additional information|about |benefits)(?:\b|$)/;
+
+function employerListing(address) {
+  return /(?:^|\.)(?:greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|smartrecruiters\.com)$/.test(address.hostname) &&
+    /\/jobs?\/|\/job-posting\/|\/posting\/|\/[^/]+\/[a-f0-9-]{20,}/i.test(address.pathname);
+}
+
 function postingUrl(address, id) {
   const parsed = url(address);
   if (!parsed) return '';
@@ -153,13 +159,12 @@ function parsePage(html, address, candidate, user, now=Date.now(), settings) {
   const content=$('main .top-card-layout').first();
   const visibleRoot=(content.length?content:$('main').length?$('main'):$('body')).clone();
   visibleRoot.find('script,style,noscript,template,[hidden]').remove();
-  const visible=text(visibleRoot.text());
-  if (closed.test(norm(visible))) return {kind:'closed'};
+  const headingStatus=[$('title').text(),...visibleRoot.find('h1,h2,[role="alert"]').map((_,element)=>$(element).text()).get()].join(' ');
+  if (closed.test(norm(headingStatus)) || (!posting && closed.test(norm(visibleRoot.text())))) return {kind:'closed'};
   if (!posting && !gupyHost(parsed.hostname)) {
     const official=$('a[href]').map((_,el)=>url($(el).attr('href'),address)).get().find((link)=>link && (
       (gupyHost(link.hostname) && /^\/jobs\/\d+$/.test(link.pathname)) ||
-      /(?:^|\.)(?:greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|smartrecruiters\.com)$/.test(link.hostname) &&
-        /\/jobs?\/|\/job-posting\/|\/posting\/|\/[^/]+\/[a-f0-9-]{20,}/i.test(link.pathname)
+      employerListing(link)
     ));
     return official ? {kind:'original',url:official.href} : {kind:'unverified'};
   }
@@ -178,8 +183,8 @@ function parsePage(html, address, candidate, user, now=Date.now(), settings) {
   if (!title || !company) return {kind:'unverified'};
   if (radar?!radar.levels.some((level)=>levels.includes(level)):senior.test(heading) || excluded.test(heading) || (!isIntern && !junior.test(heading))) return {kind:'filtered'};
   const publishedAt=full(posting.datePosted) || candidate.publishedAt;
-  const validThrough=full(candidate.validThrough || posting.validThrough);
-  if (!publishedAt || !Number.isFinite(Date.parse(publishedAt))) return {kind:'unverified'};
+  const validThrough=full(posting.validThrough || candidate.validThrough);
+  if (!publishedAt || !Number.isFinite(Date.parse(publishedAt))) return {kind:'unverified',issue:'no-date'};
   if (!fresh(publishedAt,now) || expired(validThrough,now)) return {kind:'closed'};
   const description=posting.description || $('main').html() || '';
   const parsedSections=sections(description,posting);
@@ -191,7 +196,7 @@ function parsePage(html, address, candidate, user, now=Date.now(), settings) {
   const locality=place(posting,{...candidate,sourceId:source?.id,workplaceType:modeHint},listing+' '+publicMode+' '+heading,radar);
   if (!locality) return {kind:'filtered'};
   const direct=applyLink($,address);
-  if (!direct) return {kind:'unverified'};
+  if (!direct) return {kind:'unverified',issue:'no-apply'};
   const identity=source && isListing(source.id,parsed) ? cleanListing(parsed,source.id) : canonical(address);
   const channel=source?.name || 'Site de carreiras';
   const job={
@@ -237,7 +242,8 @@ async function fetchPage(fetcher, address) {
     const response=await fetcher(current.href,{redirect:'manual',signal,headers:{accept:'text/html,application/xhtml+xml'}});
     if ([301,302,303,307,308].includes(response.status)) { current=url(response.headers.get('location'),current); continue; }
     if ([404,410].includes(response.status)) return {kind:'closed'};
-    if (!response.ok) throw new Error('Página indisponível');
+    if (!response.ok) throw httpFailure(response.status);
+    if (/\/(?:login|authwall|checkpoint|captcha|sign-?in)(?:\/|$)/i.test(current.pathname)) return {kind:'unverified',issue:'restricted'};
     const type=response.headers.get('content-type') ?? '';
     if (!/text\/html|application\/xhtml/.test(type)) return {kind:'unverified'};
     const reader=response.body.getReader();
@@ -255,7 +261,7 @@ async function fetchPage(fetcher, address) {
   return {kind:'unverified'};
 }
 
-async function gupy(feed, settings, fetcher, now) {
+async function gupy(feed, settings, user, fetcher, now) {
   const found=[];
   for (let offset=0;offset<150;offset+=50) {
     const params=new URLSearchParams({limit:'50',offset:String(offset),sortBy:'publishedDate',sortOrder:'desc',...feed});
@@ -269,8 +275,13 @@ async function gupy(feed, settings, fetcher, now) {
       if (!fresh(record.publishedDate,now) || expired(record.applicationDeadline,now)) continue;
       const foundMode={remote:'Remoto',hybrid:'Híbrido','on-site':'Presencial'}[record.workplaceType];
       if (foundMode && !settings.modes.includes(foundMode)) continue;
+      let discoveryScore=0;
       if (settings.radar) {
-        if (!jobLevels(record.name,record.type).some((level)=>settings.radar.levels.includes(level))) continue;
+        const levels=jobLevels(record.name,record.type);
+        if (!levels.some((level)=>settings.radar.levels.includes(level))) continue;
+        const details={title:record.name,type:levels[0],required:[],preferred:[],description:text(record.description)};
+        discoveryScore=fitRadar(details,user,settings.radar,now)?.score || 0;
+        if (discoveryScore && foundMode && place({}, {...record,sourceId:'gupy'},'',settings.radar)) discoveryScore+=25;
       } else {
         if (senior.test(name)||excluded.test(name)||
             (!isIntern && (!junior.test(name)||!relevant.test(name)))) continue;
@@ -282,20 +293,20 @@ async function gupy(feed, settings, fetcher, now) {
       }
       const address=postingUrl(record.jobUrl,record.id);
       if (address) found.push({url:address,title:record.name,company:record.careerPageName,type:record.type,publishedAt:record.publishedDate,
-          validThrough:record.applicationDeadline,workplaceType:record.workplaceType,city:record.city,state:record.state});
+          validThrough:record.applicationDeadline,workplaceType:record.workplaceType,city:record.city,state:record.state,discoveryScore});
     }
     if (offset+data.data.length >= data.pagination?.total || data.data.length<50 ||
         data.data.some((item)=>Date.parse(item.publishedDate)<now-30*DAY)) break;
   }
-  return found;
+  return found.sort((a,b)=>b.discoveryScore-a.discoveryScore);
 }
 
 function gupyFeeds(settings,user) {
   if (settings.radar) {
-    const terms=careerTerms(settings.radar,user).slice(0,6);
-    const feeds=terms.map((jobName)=>({jobName}));
-    if (settings.modes.includes('Remoto')) feeds.push(...terms.slice(0,4).map((jobName)=>({jobName,workplaceType:'remote'})));
-    return feeds;
+    const terms=discoveryTerms(settings.radar,user).slice(0,7);
+    const remote=settings.modes.includes('Remoto')?
+      terms.slice(0,5).map((jobName)=>({jobName,workplaceType:'remote'})):[];
+    return interleave([remote,terms.map((jobName)=>({jobName}))]);
   }
   const feeds=[];
   if (settings.modes.includes('Remoto')) {
@@ -322,6 +333,21 @@ const SEARCH_DOMAINS={
   infojobs:'infojobs.com.br/vaga-de',solides:'vagas.solides.com.br/vaga',glassdoor:'glassdoor.com.br/job-listing',
   jooble:'jooble.org/jdp'
 };
+
+function discoveryTerms(radar,user) {
+  const terms=careerTerms(radar,user);
+  const software=terms.some((term)=>/\b(?:software|programacao|desenvolvimento (?:web|de (?:software|sistemas))|front end|back end|full stack)\b/.test(searchText(term)));
+  if (!software) return terms;
+  return [...new Map([...terms.slice(0,3),'desenvolvedor','software','programação','desenvolvimento de sistemas',...terms]
+    .map((term)=>[searchText(term),term])).values()];
+}
+
+function superEstagiosListings(locations,terms) {
+  const origin='https://www.superestagios.com.br/vagas/';
+  const cities=brazilianCities(locations).map((city)=>searchText(city).replaceAll(' ','-'));
+  return [...cities.slice(0,3).map((city)=>({url:origin+city})),
+    ...terms.slice(0,3).map((term)=>({url:origin+'?'+new URLSearchParams({q:term})}))];
+}
 
 function isListing(id, address) {
   const route=address.pathname;
@@ -381,7 +407,7 @@ function personalizedListings(id,settings,user) {
   const radar=settings.radar;
   const slug=(value)=>searchText(value).replace(/[^a-z0-9 ]/g,'').replace(/ +/g,'-');
   const query=(origin,params)=>({url:origin+'?'+new URLSearchParams(params)});
-  const term=careerTerms(radar,user);
+  const term=discoveryTerms(radar,user);
   const label=(word,level)=>level==='Outro'?word:word+' '+level;
   const subjects=term.length && radar.levels.length?
     [...new Set([
@@ -389,6 +415,7 @@ function personalizedListings(id,settings,user) {
       ...term.map((word,index)=>label(word,radar.levels[index%radar.levels.length]))
     ])].slice(0,16):[];
   const locations=settings.modes.some((mode)=>mode!=='Remoto')?radar.locations:[];
+  if (id==='superestagios') return radar.levels.includes('Estágio')?superEstagiosListings(locations,term):[];
   const places=[...locations,...(settings.modes.includes('Remoto')?radar.remoteLocations.map((place)=>place+' remoto'):[])];
   if (id==='linkedin' || id==='indeed') {
     const pairs=Array.from({length:Math.max(subjects.length,places.length)},(_,index)=>[subjects[index%subjects.length],places[index%places.length]]);
@@ -407,7 +434,6 @@ function personalizedListings(id,settings,user) {
     if (id==='glassdoor') return query('https://www.glassdoor.com/Job/jobs.htm',{'sc.keyword':subject});
     if (id==='jooble') return {url:'https://br.jooble.org/vagas-de-emprego-'+slug(subject)};
     if (id==='infojobs') return {url:'https://www.infojobs.com.br/vagas-de-emprego-'+slug(subject)+'.aspx'};
-    if (id==='superestagios' && radar.levels.includes('Estágio')) return {url:'https://www.superestagios.com.br/vagas/'+slug(term[0])};
     if (id==='solides') return {url:'https://vagas.solides.com.br/'};
     return null;
   }).filter(Boolean);
@@ -438,8 +464,8 @@ function publicListings(id, settings, user=profile) {
     return ['desenvolvedor-junior','estagio-ti','estagio-tecnologia'].map((keyword)=>({url:'https://www.vagas.com.br/vagas-de-'+keyword}));
   }
   if (id==='superestagios') {
-    return listings('https://www.superestagios.com.br/vagas/tecnologia-da-informacao',
-      ...(saoPaulo?['https://www.superestagios.com.br/vagas/sao-paulo/analise-e-desenvolvimento-de-sistemas']:[]));
+    return superEstagiosListings([...(local?['Rio de Janeiro, RJ']:[]),...(saoPaulo?['São Paulo, SP']:[])],
+      ['análise e desenvolvimento de sistemas','informática','sistemas de informação']);
   }
   if (id==='empregos') return listings('https://www.empregos.com.br/vagas/desenvolvedor-junior','https://www.empregos.com.br/vagas/estagio-informatica');
   if (id==='infojobs') return listings(
@@ -613,16 +639,19 @@ async function firecrawl(fetcher, key, route, payload, timeout=12000) {
 
 function customWebQueries(settings,user,domains=[]) {
   const radar=settings.radar;
-  const terms=careerTerms(radar,user);
+  const terms=discoveryTerms(radar,user);
   const quote=(value)=>'"'+value.replaceAll('"','')+'"';
   const levelTerms={Estágio:'(estágio OR internship)',Júnior:'(júnior OR junior)',Pleno:'(pleno OR "mid level")',
     Sênior:'(sênior OR senior)',Analista:'(analista OR analyst)',Trainee:'trainee','Jovem aprendiz':'aprendiz',Outro:'vaga'};
   const levels=radar.levels.map((level)=>levelTerms[level]).join(' OR ');
   const scopes=[];
-  if (settings.modes.some((mode)=>mode!=='Remoto') && radar.locations.length) scopes.push('('+radar.locations.map(quote).join(' OR ')+')');
-  if (settings.modes.includes('Remoto') && radar.remoteLocations.length) scopes.push('(remoto OR remote) ('+radar.remoteLocations.map(quote).join(' OR ')+' OR worldwide)');
-  const query=(keywords)=>'(vaga OR recrutamento OR jobs) ('+levels+') ('+keywords.map(quote).join(' OR ')+') ('+scopes.join(' OR ')+')';
+  if (settings.modes.some((mode)=>mode!=='Remoto') && radar.locations.length) {
+    scopes.push('('+radar.locations.map((location)=>quote(location.split(',')[0].trim())).join(' OR ')+')');
+  }
+  if (settings.modes.includes('Remoto') && radar.remoteLocations.length) scopes.push('(remoto OR remote OR worldwide)');
+  const query=(keywords,scope=scopes.join(' OR '))=>'(vaga OR jobs OR careers) ('+levels+') ('+keywords.map(quote).join(' OR ')+')'+(scope?' ('+scope+')':'');
   const queries=[];
+  for (const scope of scopes) queries.push({query:query(terms.slice(0,5),scope),country:'BR'});
   for (let i=0;i<terms.length;i+=4) queries.push({query:query(terms.slice(i,i+4)),country:'BR'});
   if (domains.length && terms.length) queries.push({query:query(terms.slice(0,6))+' ('+domains.map((id)=>'site:'+SEARCH_DOMAINS[id]).join(' OR ')+')',country:'BR'});
   const competencies=(user.skills || []).slice(0,3);
@@ -630,7 +659,7 @@ function customWebQueries(settings,user,domains=[]) {
   return queries;
 }
 
-function webQueries(settings, user, enabled, key) {
+function webQueries(settings, user, enabled) {
   if (settings.radar) return customWebQueries(settings,user,enabled.filter((id)=>SEARCH_DOMAINS[id]));
   const technical=skills.filter(([,pattern])=>pattern.test(norm(user.skills.join(' ')))).slice(0,4).map(([label])=>'"'+label+'"').join(' OR ') || 'JavaScript OR TypeScript';
   const domains=enabled.map((id)=>SEARCH_DOMAINS[id]).filter(Boolean).map((domain)=>'site:'+domain);
@@ -643,7 +672,7 @@ function webQueries(settings, user, enabled, key) {
     const locality=settings.includeSaoPaulo!==false && settings.modes.includes('Híbrido') ?
       '("Rio de Janeiro" OR "São Paulo híbrido")' : '"Rio de Janeiro"';
     queries.push({query:role+' '+locality+constraint(secondary.length?secondary:domains),country:'BR'});
-    if (key) queries.push({query:role+' '+locality,country:'BR'});
+    queries.push({query:role+' '+locality+' (carreiras OR vagas OR careers)',country:'BR'});
   }
   if (settings.modes.includes('Remoto')) {
     queries.push({query:role+' (remoto OR "remote Brazil") Brasil'+constraint(domains),country:'BR'});
@@ -677,17 +706,19 @@ async function alexandria(fetcher,key,settings) {
 
 async function inspect(candidate, user, scrapeFallback, fetcher, now, settings, remaining=1) {
   let original;
-  try { original=await fetchPage(fetcher,candidate.url); } catch { original={kind:'unverified'}; }
+  try { original=await fetchPage(fetcher,candidate.url); } catch (error) { original={kind:'unverified',issue:sourceIssue(error)}; }
   if (original.kind==='closed') return original;
   if (original.kind==='page') {
     const result=parsePage(original.html,original.url,candidate,user,now,settings);
     if (result.kind==='original' && remaining) return inspect({...candidate,url:result.url},user,scrapeFallback,fetcher,now,settings,remaining-1);
     if (result.kind!=='unverified') return result;
+    original=result;
   }
+  if (['http-401','http-403','http-429','restricted'].includes(original.issue)) return original;
   const result=await scrapeFallback(candidate.url);
   const scrapedUrl=result?.data?.metadata?.sourceURL || candidate.url;
   const html=result?.data?.rawHtml;
-  if (!html) return {kind:'unverified'};
+  if (!html) return original;
   const parsed=parsePage(html,scrapedUrl,candidate,user,now,settings);
   if (parsed.kind==='original' && remaining) return inspect({...candidate,url:parsed.url},user,scrapeFallback,fetcher,now,settings,remaining-1);
   return parsed;
@@ -697,32 +728,40 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
   const configured=Array.isArray(settings.sourceIds)?settings.sourceIds:settings.gupy?['gupy']:[];
   const enabled=JOB_SOURCES.filter((source)=>source.searchable!==false && configured.includes(source.id)).map((source)=>source.id);
   const reads=[];
-  const direct=new Map();
   const health={};
   const issues={};
-  const rateLimitedHosts=new Set();
+  const limitedHosts=new Set();
+  const sourceCounts={};
   const groups=[];
   const pending=[];
   const active=new Set();
   const requestCounts=new Map();
-  const requests=new Set();
+  const requests=new Map();
   const results=[];
   const earlyCounts=new Map();
-  const discoveryDeadline=AbortSignal.timeout(key&&settings.alexandria ? 130000 : 26000);
-  const scanDeadline=AbortSignal.timeout(key&&settings.alexandria ? 150000 : 45000);
+  const extended=key&&settings.alexandria&&!settings.radar;
+  const discoveryDeadline=AbortSignal.timeout(extended?130000:22000);
+  const scanDeadline=AbortSignal.timeout(extended?150000:36000);
   const fetchWithin=(deadline)=>(address,options={})=>fetcher(address,{
     ...options,signal:options.signal?AbortSignal.any([deadline,options.signal]):deadline
   });
   const discover=fetchWithin(discoveryDeadline);
-  const discoverListings=async (address,options)=>{
-    const host=new URL(address).hostname;
-    if (rateLimitedHosts.has(host)) throw httpFailure(429);
-    const response=await discover(address,options);
-    if (response.status===429) rateLimitedHosts.add(host);
-    return response;
-  };
+  function respectRestrictions(request) {
+    const refused=new Map();
+    return async (address,options)=>{
+      const host=new URL(address).hostname;
+      if (limitedHosts.has(host)) throw httpFailure(429);
+      if (refused.has(host)) throw httpFailure(refused.get(host));
+      const response=await request(address,options);
+      if (response.status===429) limitedHosts.add(host);
+      if ([401,403].includes(response.status)) refused.set(host,response.status);
+      return response;
+    };
+  }
+  const discoverListings=respectRestrictions(discover);
   const verify=fetchWithin(scanDeadline);
-  let providerLimited=false;
+  const verifyListing=respectRestrictions(verify);
+  let providerLimited=0;
   let scrapeBudget=key ? 8 : 2;
   let scheduled=0;
   let checked=0;
@@ -733,10 +772,8 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
 
   function requestFirecrawl(route,payload,transport=discover) {
     return firecrawl(transport,key,route,payload).catch((error)=>{
-      if (error.status===429) {
-        providerLimited=true;
-        health.firecrawl='limited';
-        issues.firecrawl=[...new Set([...(issues.firecrawl || []),'http-429'])];
+      if ([401,402,403,429].includes(error.status)) {
+        providerLimited=error.status;
       }
       throw error;
     });
@@ -751,9 +788,9 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
   if (importUrl) {
     const address=listingAddress(importUrl);
     const source=address && sourceForUrl(address);
-    if (!source || source.searchable===false || !isListing(source.id,address)) return {kind:'unverified'};
-    const original=cleanListing(address,source.id);
-    const result=await inspect({url:original},user,scrapeFallback,verify,now,{...settings,sourceIds:[...new Set([...enabled,source.id])]});
+    if (!address || (source ? source.searchable===false || !isListing(source.id,address) : !employerListing(address))) return {kind:'unverified'};
+    const original=cleanListing(address,source?.id);
+    const result=await inspect({url:original},user,scrapeFallback,verifyListing,now,{...settings,sourceIds:source?[...new Set([...enabled,source.id])]:enabled});
     if (result.kind==='verified' && !coverageAllows(result.job,settings)) return {kind:'filtered'};
     return result;
   }
@@ -762,7 +799,7 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
     let result;
     try {
       const saved=!settings.radar && cached.get(canonical(candidate.url));
-      result=saved ? {kind:'verified',job:saved} : await inspect(candidate,user,scrapeFallback,verify,now,{...settings,sourceIds:enabled});
+      result=saved ? {kind:'verified',job:saved} : await inspect(candidate,user,scrapeFallback,verifyListing,now,{...settings,sourceIds:enabled});
     } catch {
       result={kind:'unverified'};
     }
@@ -773,7 +810,7 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
 
   function pump() {
     if (scanDeadline.aborted) {
-      pending.splice(0).forEach((candidate)=>results.push({candidate,result:{kind:'unverified'}}));
+      pending.splice(0).forEach((candidate)=>results.push({candidate,result:{kind:'unverified',issue:'timeout'}}));
       return;
     }
     while (active.size<10) {
@@ -791,13 +828,21 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
   }
 
   function enqueue(candidate, earlyOnly=false) {
-    if (scheduled>=92 || scanDeadline.aborted) return;
+    if (scheduled>=100 || scanDeadline.aborted) return;
     const submitted=listingAddress(candidate.url);
     if (!submitted) return;
     const source=sourceForUrl(submitted);
     if (source && (!enabled.includes(source.id) || !isListing(source.id,submitted))) return;
     const candidateUrl=cleanListing(submitted,source?.id);
-    if (!candidateUrl || requests.has(candidateUrl) || !settings.radar && (senior.test(norm(candidate.title)) || excluded.test(norm(candidate.title)))) return;
+    if (!candidateUrl || !settings.radar && (senior.test(norm(candidate.title)) || excluded.test(norm(candidate.title)))) return;
+    const existing=requests.get(candidateUrl);
+    if (existing) {
+      if (candidate.provider) existing.providers.add(candidate.provider);
+      for (const field of ['publishedAt','validThrough','workplaceType','city','state','type','company']) {
+        if (!existing[field] && candidate[field]) existing[field]=candidate[field];
+      }
+      return;
+    }
     if (!candidate.workplaceType && !candidate.type && !likelyTitle(candidate.title) &&
         !/job|vaga|careers|career|recruit|trabalhe|oportunidade|apply/i.test(submitted.pathname)) return;
     if (earlyOnly) {
@@ -807,9 +852,11 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
       earlyCounts.set(bucket,count+1);
       early++;
     }
-    requests.add(candidateUrl);
+    const entry={...candidate,url:candidateUrl,origin:submitted.hostname,sourceId:source?.id,
+      providers:new Set(candidate.provider?[candidate.provider]:[])};
+    requests.set(candidateUrl,entry);
     scheduled++;
-    pending.push({...candidate,url:candidateUrl,origin:submitted.hostname});
+    pending.push(entry);
     pump();
   }
 
@@ -819,57 +866,39 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
       const problems=[...new Set(records.filter((record)=>record.error).map((record)=>sourceIssue(record.error)))];
       if (problems.length) issues[id]=[...new Set([...(issues[id] || []),...problems])];
       const jobs=interleave(successes.map((record)=>record.value));
-      if (health[id]!=='limited') health[id]=successes.length===0?(problems.length===1 && problems[0]==='http-429'?'limited':'error'):
+      health[id]=successes.length===0?(problems.length===1 && problems[0]==='http-429'?'limited':'error'):
         successes.length===records.length?'ok':'partial';
       groups.push(jobs);
       return jobs;
     });
     reads.push(task);
-    direct.set(id,task);
   }
 
-  function streamRead(work) {
+  function streamRead(work,provider) {
     return async (item)=>{
-      const entries=await work(item);
+      const entries=(await work(item)).map((candidate)=>provider?{...candidate,provider}:candidate);
       entries.slice(0,3).forEach((candidate)=>enqueue(candidate,true));
       return entries;
     };
   }
 
   if (enabled.includes('gupy')) {
-    track('gupy',mapPool(gupyFeeds(settings,user),6,streamRead((feed)=>gupy(feed,settings,discoverListings,now))));
+    track('gupy',mapPool(gupyFeeds(settings,user),6,streamRead((feed)=>gupy(feed,settings,user,discoverListings,now))));
   }
   for (const id of enabled.filter((item)=>item!=='gupy')) {
     const pages=publicListings(id,settings,user);
-    if (pages.length) track(id,mapPool(pages,id==='linkedin'?2:3,streamRead((page)=>collectListings(page,id,discoverListings,now,settings.radar))));
+    const concurrency=['linkedin','indeed','jobbol','glassdoor','jooble','riovagas'].includes(id)?1:2;
+    if (pages.length) track(id,mapPool(pages,concurrency,streamRead((page)=>collectListings(page,id,discoverListings,now,settings.radar))));
   }
   if (settings.firecrawl) {
     const providerSearch=streamRead(async ({query,country})=>{
-      if (providerLimited) throw new Error('Limite do Firecrawl');
-      const result=await requestFirecrawl('search',{query,limit:key?12:10,country,...(country==='BR'?{location:'Brazil'}:{}),tbs:'qdr:m'});
+      if (providerLimited) throw httpFailure(providerLimited);
+      const result=await requestFirecrawl('search',{query,limit:key?12:10,country,tbs:'qdr:m'});
       if (!Array.isArray(result.data?.web)) throw listingFailure('Firecrawl retornou dados incompletos');
       return result.data.web.map(({url,title})=>({url,title}));
-    });
-    track('firecrawl',mapPool(webQueries(settings,user,enabled,key),2,providerSearch));
-    if (key && settings.alexandria && !settings.radar) track('alexandria',mapPool([null],1,streamRead(()=>alexandria(discover,key,settings))));
-    const prioritySources=['jobbol','indeed'];
-    const recoveryGroups=[prioritySources,enabled.filter((id)=>!prioritySources.includes(id))];
-    for (const group of recoveryGroups) {
-      const recovery=group.filter((id)=>direct.has(id) && SEARCH_DOMAINS[id]);
-      if (!recovery.length) continue;
-      const recover=Promise.all(recovery.map(async (id)=>[id,await direct.get(id)])).then(async (answers)=>{
-        const unavailable=answers.filter(([id,items])=>['error','limited'].includes(health[id]) || !items.length).map(([id])=>id);
-        if (!unavailable.length || providerLimited || discoveryDeadline.aborted) return;
-        const domains=unavailable.map((id)=>'site:'+SEARCH_DOMAINS[id]).join(' OR ');
-        const places=settings.includeSaoPaulo!==false?'("Rio de Janeiro" OR "São Paulo" OR remoto)':'("Rio de Janeiro" OR remoto)';
-        const query=settings.radar?customWebQueries(settings,user,unavailable).find((item)=>item.query.includes('site:')):
-          {query:'(estágio OR júnior) (software OR desenvolvimento OR programação) '+places+' ('+domains+')',country:'BR'};
-        if (!query) return;
-        const discovered=await providerSearch(query).catch(()=>[]);
-        groups.push(discovered);
-      });
-      reads.push(recover);
-    }
+    },'firecrawl');
+    track('firecrawl',mapPool(webQueries(settings,user,enabled).slice(0,7),2,providerSearch));
+    if (extended) track('alexandria',mapPool([null],1,streamRead(()=>alexandria(discover,key,settings),'alexandria')));
   }
 
   await Promise.all(reads);
@@ -893,16 +922,23 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
     for (const entry of identity) seen.add(entry);
     jobs.push(job);
   }
-  const checkedPortals=new Map();
   for (const {candidate,result} of results) {
-    const source=sourceForUrl(new URL(candidate.url))?.id;
-    if (source) checkedPortals.set(source,Boolean(checkedPortals.get(source)) || ['verified','filtered','closed'].includes(result.kind));
+    for (const source of [candidate.sourceId,...candidate.providers].filter(Boolean)) {
+      const counts=sourceCounts[source] ||= {reviewed:0,confirmed:0};
+      counts.reviewed++;
+      if (['verified','filtered','closed'].includes(result.kind)) counts.confirmed++;
+      if (result.kind==='unverified') issues[source]=[...new Set([...(issues[source] || []),result.issue || 'unverified'])];
+    }
   }
-  for (const [source,confirmed] of checkedPortals) {
-    if (confirmed || !['ok','partial'].includes(health[source])) continue;
-    health[source]='partial';
-    issues[source]=[...(issues[source] || []),'unverified'];
+  for (const [source,counts] of Object.entries(sourceCounts)) {
+    if (health[source]==='ok' && counts.reviewed>counts.confirmed) health[source]='partial';
   }
+  for (const job of jobs) {
+    const source=job.sourceMeta?.sourceId || 'employer';
+    const counts=sourceCounts[source] ||= {reviewed:0,confirmed:0};
+    counts.matched=(counts.matched || 0)+1;
+  }
+  const checkedResults=results.filter(({result})=>['verified','filtered','closed'].includes(result.kind)).length;
   const successful=Object.values(health).some((status)=>status==='ok'||status==='partial');
   const listed=results.some(({result})=>result.kind!=='unverified');
   return {
@@ -910,6 +946,8 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
     closedUrls,
     sources:health,
     sourceIssues:issues,
+    sourceCounts,
+    totals:{reviewed:results.length,confirmed:checkedResults,matched:jobs.length},
     blocked:(!successful&&!jobs.length) || (!!results.length && !listed),
     partial:Object.values(health).some((status)=>status!=='ok') || results.some(({result})=>result.kind==='unverified')
   };

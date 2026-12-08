@@ -109,10 +109,9 @@ function jobLevels(title, employment) {
 const commonAreaWords=new Set('de da do das dos e em para com analise curso nivel tecnico graduacao ensino estagio bacharelado'.split(' '));
 
 function areaMatches(value, area) {
-  const words=searchText(area).split(' ').filter((word)=>word && !commonAreaWords.has(word));
-  const field=' '+searchText(value)+' ';
-  return words.length>0 && (field.includes(' '+searchText(area)+' ') ||
-    words.every((word)=>field.includes(' '+word+' ')));
+  const meaningful=(input)=>searchText(input).split(' ').filter((word)=>word && !commonAreaWords.has(word)).join(' ');
+  const term=meaningful(area);
+  return Boolean(term) && (' '+meaningful(value)+' ').includes(' '+term+' ');
 }
 
 function careerTerms(radar,user) {
@@ -121,13 +120,23 @@ function careerTerms(radar,user) {
   return searchList([...radar.titles,...radar.areas,...course],19);
 }
 
+function isSoftwareArea(value) {
+  return /^(?:software|programacao|desenvolvimento(?: de software| de sistemas| web| de aplicacoes)?|engenharia de software|analise e desenvolvimento de sistemas|ads)$/.test(searchText(value));
+}
+
 function fitRadar(job,user,radar,now) {
   const qualifications=job.required.join(' ');
   const fullText=[job.title,qualifications,job.preferred.join(' '),job.description].join(' ');
   const terms=careerTerms(radar,user);
-  const titleMatch=terms.find((term)=>areaMatches(job.title,term));
-  const textMatch=terms.find((term)=>areaMatches(fullText,term));
-  if (!titleMatch && !textMatch) return null;
+  const advertising=/\b(?:google|meta|facebook|instagram|tiktok|linkedin|amazon|paid) ads\b/g;
+  const titleMatch=terms.find((term)=>areaMatches(searchText(term)==='ads'?searchText(job.title).replace(advertising,''):job.title,term));
+  const textMatch=terms.find((term)=>searchText(term)!=='ads' && areaMatches(fullText,term));
+  const softwareArea=terms.find(isSoftwareArea);
+  const heading=searchText(job.title);
+  const productionScheduling=/\bprogramador[a]? (?:de |da |do )?(?:pcp|cnc|producao|usinagem|materiais|logistica)\b/;
+  const relatedTitle=softwareArea && !productionScheduling.test(heading) &&
+    /\b(?:software|desenvolvedor[a]?|developer|programador[a]?|programacao|front end|back end|full stack)\b/.test(heading);
+  if (!titleMatch && !textMatch && !relatedTitle) return null;
   if (job.type==='Estágio' && user.graduation && Date.parse(user.graduation+'-01')+31*DAY<now) return null;
   const matched=(user.skills || []).filter((skill)=>{
     const alias=skills.find(([label])=>searchText(label)===searchText(skill));
@@ -135,8 +144,8 @@ function fitRadar(job,user,radar,now) {
   });
   const requiredMatches=matched.filter((skill)=>matchesSkill(qualifications,skill));
   const courseMatch=Boolean(user.course && areaMatches(fullText,user.course));
-  const score=Math.min(99,(titleMatch?64:53)+(courseMatch?7:0)+Math.min(28,matched.length*4+requiredMatches.length*3));
-  const reason='A vaga menciona '+(titleMatch || textMatch)+'.'+
+  const score=Math.min(99,(titleMatch||relatedTitle?64:53)+(courseMatch?7:0)+Math.min(28,matched.length*4+requiredMatches.length*3));
+  const reason=(titleMatch || textMatch?'A vaga menciona '+(titleMatch || textMatch)+'.':'O cargo está relacionado a '+softwareArea+'.')+
     (matched.length?' Competências em comum: '+matched.slice(0,5).join(', ')+'.':'');
   return {skills:matched,score,reason};
 }

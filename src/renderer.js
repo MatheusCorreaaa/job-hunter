@@ -466,7 +466,7 @@ function results() {
   $('#resultSummary').textContent = state.status.running && !base.length && page==='radar' ? 'Busca em andamento' : jobs.length+' '+(jobs.length===1?'vaga':'vagas')+(sample?' de exemplo':'')+' · '+(sort==='updated'?'última atualização':sort==='recent'?'mais recentes':'melhor aderência');
   $('#jobList').innerHTML = jobs.length ? jobs.slice(0,visible).map((job)=>card(job,page==='radar'?scores.findIndex((item)=>item.id===job.id)+1:0)).join('') :
     empty('search',state.status.running && !base.length && page==='radar'?'Consultando anúncios':base.length?'Nenhum resultado com esses filtros':page==='saved'?'Sua lista está vazia':page==='applications'?'Nenhuma candidatura registrada':'Seu radar ainda está vazio',
-      state.status.running && !base.length && page==='radar'?'Verificando data, requisitos e candidatura na fonte.':base.length?'Ajuste a modalidade, a localidade ou o termo de busca.':page==='saved'?'Use o marcador para salvar uma vaga.':page==='applications'?'Abra uma vaga para acompanhar o preenchimento, ou marque uma candidatura que já enviou.':'Vagas verificadas aparecem aqui quando a busca encontra novas correspondências.');
+      state.status.running && !base.length && page==='radar'?'Verificando data, requisitos e candidatura na fonte.':base.length?'Ajuste a modalidade, a localidade ou o termo de busca.':page==='saved'?'Use o marcador para salvar uma vaga.':page==='applications'?'Abra uma vaga para acompanhar o preenchimento, ou marque uma candidatura que já enviou.':Object.keys(state.status.sourceIssues || {}).length?'Veja em Fontes e contas quais consultas ficaram incompletas.':'Vagas verificadas aparecem aqui quando a busca encontra novas correspondências.');
   $('#moreJobs').hidden=jobs.length<=visible;
   $('#jobDetail').innerHTML = details(displayed);
 }
@@ -548,6 +548,7 @@ function updatesPage() {
 
 function sourceStatus(key) {
   const lastResult=state.status.sources?.[key];
+  const counts=state.status.sourceCounts?.[key];
   const statuses={ok:['Consultada','green'],partial:['Consulta parcial','amber'],error:['Indisponível na última busca','amber'],limited:['Limite temporário','amber']};
   const entry=statuses[lastResult];
   if (!entry) return '';
@@ -560,22 +561,32 @@ function sourceStatus(key) {
     timeout:'A consulta excedeu o tempo de espera.',
     network:'Falha na conexão ou na resposta da fonte.',
     format:'A fonte não apresentou uma lista pública reconhecível.',
-    unverified:'As páginas dos anúncios não puderam ser verificadas.'
+    unverified:'Parte dos anúncios não pôde ser confirmada.',
+    restricted:'A página da vaga pede login ou verificação de acesso.',
+    'no-date':'Há anúncios sem data de publicação confirmada.',
+    'no-apply':'Há anúncios sem caminho de candidatura confirmado.'
   };
   const issues=state.status.sourceIssues?.[key] || [];
   const reasons=issues.map((issue)=>messages[issue] || (issue.startsWith('http-')?'Resposta HTTP '+issue.slice(5)+'.':''));
-  return '<span class="source-status"><span class="pill '+entry[1]+'">'+entry[0]+'</span>'+
+  const blocked=lastResult==='error' && issues.includes('http-403');
+  const label=blocked?'Acesso automático recusado':entry[0];
+  const summary=counts?.reviewed?counts.confirmed+' de '+counts.reviewed+' anúncios confirmados':lastResult==='ok' && state.status.totals?'Nenhum anúncio selecionado para checagem':'';
+  const matched=key==='firecrawl'?'':counts?.matched?' · '+counts.matched+' no radar':'';
+  return '<span class="source-status"><span class="pill '+entry[1]+'">'+label+'</span>'+
+    (summary?'<small class="source-coverage">'+summary+matched+'</small>':'')+
     (reasons.length?'<small>'+reasons.map(esc).join(' ')+'</small>':'')+'</span>';
 }
 
 function sourcesPage() {
   const enabled=state.settings.sourceIds || defaults.settings.sourceIds;
+  const totals=state.status.totals;
   return title('Fontes e contas','Escolha onde o radar busca vagas e abra os portais para se candidatar.')+
     '<div class="settings-grid sources-grid"><section class="panel"><h2>Busca de vagas</h2>'+
+    (totals?'<p class="scan-summary">Última busca · '+totals.reviewed+(totals.reviewed===1?' anúncio avaliado':' anúncios avaliados')+' · '+totals.confirmed+' com situação confirmada · '+totals.matched+(totals.matched===1?' compatível':' compatíveis')+'</p>':'')+
     '<form class="form" id="sourcesForm"><div class="firecrawl-source"><span class="stat-mark">'+icon('globe')+'</span><div>'+
     '<label class="check"><input type="checkbox" name="firecrawl"'+checked(state.settings.firecrawl)+'> Firecrawl automático</label>'+
     '<p>Pesquisa pública sem chave de API, sujeita ao limite do serviço.</p>'+sourceStatus('firecrawl')+'</div></div>'+
-    '<fieldset class="source-options"><legend>Portais pesquisados</legend><p class="portal-count">'+radarSources.filter((source)=>enabled.includes(source.id)).length+' de '+radarSources.length+' portais ativos</p>'+
+    '<fieldset class="source-options"><legend>Portais pesquisados</legend><p class="portal-count">'+radarSources.filter((source)=>enabled.includes(source.id)).length+' de '+radarSources.length+' portais selecionados</p>'+
     radarSources.map((source)=>'<div class="source-row"><label class="source-check"><input type="checkbox" name="source" value="'+source.id+'"'+checked(enabled.includes(source.id))+'>'+sourceImage(source)+'<span>'+esc(source.name)+'</span></label>'+sourceStatus(source.id)+'</div>').join('')+
     '</fieldset><button type="submit" class="button primary">'+icon('check')+' Salvar fontes</button></form></section>'+
     '<section class="panel"><h2>Portais de candidatura</h2><p>Abra um portal para entrar na sua conta e preencher os formulários disponíveis.</p>'+
