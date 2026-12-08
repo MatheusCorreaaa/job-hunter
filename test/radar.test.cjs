@@ -102,6 +102,7 @@ test('busca o Super Estágios por cidade e palavras-chave e aceita sinônimos da
   assert.equal(fitRadar({title:'Analista de RH Júnior',type:'Júnior',required:[],preferred:[],description:''},profile,softwareRadar,now),null);
   assert.equal(fitRadar({title:'Especialista em Google Ads Júnior',type:'Júnior',required:['Google Ads'],preferred:[],description:''},profile,softwareRadar,now),null);
   assert.equal(fitRadar({title:'Advogado Júnior Trabalhista',type:'Júnior',required:[],preferred:[],description:'Análise de processos, desenvolvimento profissional e familiaridade com sistemas jurídicos'},profile,softwareRadar,now),null);
+  assert.equal(fitRadar({title:'Programador de PCP Jr',type:'Júnior',required:['Excel'],preferred:[],description:'Planejamento e controle da produção'},profile,softwareRadar,now),null);
 });
 
 test('continua por outras fontes após bloqueio e informa quantos anúncios foram confirmados',async ()=>{

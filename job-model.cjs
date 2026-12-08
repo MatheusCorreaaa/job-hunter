@@ -132,7 +132,10 @@ function fitRadar(job,user,radar,now) {
   const titleMatch=terms.find((term)=>areaMatches(searchText(term)==='ads'?searchText(job.title).replace(advertising,''):job.title,term));
   const textMatch=terms.find((term)=>searchText(term)!=='ads' && areaMatches(fullText,term));
   const softwareArea=terms.find(isSoftwareArea);
-  const relatedTitle=softwareArea && /\b(?:software|desenvolvedor[a]?|developer|programador[a]?|programacao|front end|back end|full stack)\b/.test(searchText(job.title));
+  const heading=searchText(job.title);
+  const productionScheduling=/\bprogramador[a]? (?:de |da |do )?(?:pcp|cnc|producao|usinagem|materiais|logistica)\b/;
+  const relatedTitle=softwareArea && !productionScheduling.test(heading) &&
+    /\b(?:software|desenvolvedor[a]?|developer|programador[a]?|programacao|front end|back end|full stack)\b/.test(heading);
   if (!titleMatch && !textMatch && !relatedTitle) return null;
   if (job.type==='Estágio' && user.graduation && Date.parse(user.graduation+'-01')+31*DAY<now) return null;
   const matched=(user.skills || []).filter((skill)=>{
