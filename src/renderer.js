@@ -564,7 +564,8 @@ function sourceStatus(key) {
     timeout:'A consulta excedeu o tempo de espera.',
     network:'Falha na conexão ou na resposta da fonte.',
     format:'A fonte não apresentou uma lista pública reconhecível.',
-    'search-restricted':'O Google exigiu uma verificação ou um navegador para mostrar os resultados. A busca continuou nas demais fontes.',
+    'search-restricted':'A página do Google exigiu verificação ou deixou a consulta automática indisponível. A busca continuou nas demais fontes.',
+    'browser-unavailable':'O navegador interno não conseguiu carregar a pesquisa a tempo. A busca continuou nas demais fontes.',
     unverified:'Parte dos anúncios não pôde ser confirmada.',
     restricted:'A página da vaga pede login ou verificação de acesso.',
     'no-date':'Há anúncios sem data de publicação confirmada.',
@@ -587,12 +588,15 @@ function sourcesPage() {
   const muse=sources.find((source)=>source.id==='muse');
   const museMessages={ok:'Sincronizada',unavailable:'Ponte ainda indisponível no servidor',error:'Falha na última sincronização'};
   const museMessage=museMessages[state.status.muse] || 'As vagas são sincronizadas com a sua conta quando o radar está ativo.';
+  const googleManual=state.settings.googleSearch!==false && state.status.googleSearchUrl &&
+    ['error','limited','partial'].includes(state.status.sources?.google);
   return title('Fontes e contas','Escolha onde o radar busca vagas e abra os portais para se candidatar.')+
     '<div class="settings-grid sources-grid"><section class="panel"><h2>Busca de vagas</h2>'+
     (totals?'<p class="scan-summary">Última busca · '+totals.reviewed+(totals.reviewed===1?' anúncio avaliado':' anúncios avaliados')+' · '+totals.confirmed+' com situação confirmada · '+totals.matched+(totals.matched===1?' compatível':' compatíveis')+'</p>':'')+
     '<form class="form" id="sourcesForm"><div class="web-source"><span class="stat-mark">'+icon('search')+'</span><div>'+
     '<label class="check"><input type="checkbox" name="googleSearch"'+checked(state.settings.googleSearch!==false)+'> Google automático</label>'+
-    '<p>Pesquisa por palavras-chave do radar em cada rodada.</p>'+sourceStatus('google')+'</div></div>'+
+    '<p>Pesquisa por palavras-chave do radar em cada rodada. Usa o navegador interno quando o Google exige JavaScript.</p>'+sourceStatus('google')+
+    (googleManual?'<button type="button" class="button secondary source-action" data-action="openGoogleSearch">Abrir pesquisa no Google</button>':'')+'</div></div>'+
     '<div class="web-source"><span class="stat-mark">'+icon('globe')+'</span><div>'+
     '<label class="check"><input type="checkbox" name="firecrawl"'+checked(state.settings.firecrawl)+'> Firecrawl automático</label>'+
     '<p>Pesquisa pública sem chave de API, sujeita ao limite do serviço.</p>'+sourceStatus('firecrawl')+'</div></div>'+
@@ -786,6 +790,12 @@ async function action(name, id) {
     return;
   }
   if (!desktop) { desktopRequired(); return; }
+  if (name==='openGoogleSearch') {
+    browserJob=null;
+    browserManual=false;
+    await request(name);
+    return;
+  }
   if (name==='chooseCompanyLogo') {
     const form=$('#manualApplicationForm');
     if (!form) return;

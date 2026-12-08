@@ -200,3 +200,36 @@ for (const [restriction,reply] of [
     assert.equal(report.sources.firecrawl,'ok');
   });
 }
+
+test('usa o navegador quando o Google exige JavaScript e verifica a vaga na origem',async ()=>{
+  const employer='https://job-boards.greenhouse.io/studio/jobs/12345';
+  const rendered=[];
+  const fetcher=async (address)=>{
+    if (new URL(address).hostname==='www.google.com') {
+      return new Response('<noscript><meta http-equiv="refresh" content="0;url=/httpservice/retry/enablejs"></noscript>');
+    }
+    assert.equal(address,employer);
+    return new Response(ad(),{headers:{'content-type':'text/html'}});
+  };
+  const renderGooglePage=async (address,signal)=>{
+    assert.equal(signal.aborted,false);
+    rendered.push(address);
+    return {url:address,html:'<a href="'+employer+'"><h3>Designer de Produto Pleno</h3></a>'};
+  };
+  const report=await scan({settings:{...settings,sourceIds:[],firecrawl:false,googleSearch:true},user,now,fetcher,renderGooglePage});
+  assert.equal(report.sources.google,'ok');
+  assert.ok(rendered.length>0);
+  assert.equal(report.googleSearchUrl,rendered[0]);
+  assert.deepEqual(report.jobs.map(({sourceUrl})=>sourceUrl),[employer]);
+});
+
+test('não tenta abrir verificação humana em segundo plano depois de uma recusa',async ()=>{
+  let rendered=0;
+  const report=await scan({
+    settings:{...settings,sourceIds:[],firecrawl:false,googleSearch:true},user,now,
+    fetcher:async()=>new Response(null,{status:302,headers:{location:'https://www.google.com/sorry/index'}}),
+    renderGooglePage:async()=>{rendered++;return null;}
+  });
+  assert.equal(rendered,0);
+  assert.deepEqual(report.sourceIssues.google,['search-restricted']);
+});

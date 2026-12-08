@@ -15,7 +15,7 @@ const JOB_SOURCES = [
   {id:'glassdoor', name:'Glassdoor', url:'https://www.glassdoor.com.br/', domains:['glassdoor.com.br','glassdoor.com','glassdoor.co.uk','glassdoor.ca','glassdoor.de','glassdoor.fr','glassdoor.ie','glassdoor.es','glassdoor.com.au'], logo:'glassdoor.png', description:'Anúncios no Brasil e no exterior'},
   {id:'99jobs', name:'99jobs', url:'https://www.99jobs.com/', logo:'99jobs.png', searchable:false, description:'Vagas e programas de estágio e trainee · acesso manual'},
   {id:'jooble', name:'Jooble', url:'https://br.jooble.org/', domains:['jooble.org'], logo:'jooble.png', description:'Busca de vagas no Brasil e no exterior'},
-  {id:'muse', name:'Muse', searchable:false, description:'Vagas recebidas pela conta do Job Hunter'}
+  {id:'muse', name:'Muse', logo:'muse.png', searchable:false, description:'Vagas recebidas pela conta do Job Hunter'}
 ];
 
 if (typeof module === 'object') module.exports = JOB_SOURCES;

@@ -542,6 +542,7 @@ function sourceIssue(error) {
   const {status,code,name}=error;
   if (Number.isInteger(status)) return 'http-'+status;
   if (code==='SEARCH_RESTRICTED') return 'search-restricted';
+  if (code==='SEARCH_BROWSER_UNAVAILABLE') return 'browser-unavailable';
   if (code==='LISTING_FORMAT') return 'format';
   if (name==='TimeoutError' || name==='AbortError' || ['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'].includes(error.cause?.code)) return 'timeout';
   return 'network';
@@ -688,31 +689,45 @@ function webQueries(settings, user, enabled) {
   return queries;
 }
 
-async function googleSearch({query,country},fetcher) {
-  const base='https://www.google.com/search';
+const googleSearchBase='https://www.google.com/search';
+
+function googleSearchAddress({query,country}) {
   const language=country==='BR'?'pt-BR':'en';
   const params=new URLSearchParams({q:query,hl:language,gl:country.toLowerCase(),tbs:'qdr:m',oe:'UTF-8'});
-  const response=await fetcher(base+'?'+params,{
+  return googleSearchBase+'?'+params;
+}
+
+async function googleSearch(query,fetcher,renderPage,deadline) {
+  const address=googleSearchAddress(query);
+  const language=query.country==='BR'?'pt-BR':'en';
+  const response=await fetcher(address,{
     redirect:'manual',headers:{accept:'text/html','accept-language':language},signal:AbortSignal.timeout(7000)
   });
   const restricted=()=>Object.assign(new Error('O Google pediu uma verificação de acesso'),{code:'SEARCH_RESTRICTED'});
-  if ([301,302,303,307,308].includes(response.status)) {
-    const target=url(response.headers.get('location'),base);
-    if (target && (target.hostname==='consent.google.com' || /^\/sorry(?:\/|$)/.test(target.pathname))) throw restricted();
-  }
+  const requiresUser=(address)=>{
+    const target=url(address,googleSearchBase);
+    return target && (target.hostname==='consent.google.com' || /^\/sorry(?:\/|$)/.test(target.pathname));
+  };
+  if (response.status>=300 && response.status<400 && requiresUser(response.headers.get('location'))) throw restricted();
   if (!response.ok) throw httpFailure(response.status);
-  const $=load(await response.text(),{scriptingEnabled:false});
-  if ($('form#captcha-form, form[action*="/sorry/"], form[action*="consent.google.com"]').length ||
-      /unusual traffic|trafego incomum|before you continue to google|antes de continuar para o google/.test(norm($('title').text()))) {
-    throw restricted();
-  }
-  if ($('meta[http-equiv="refresh"][content*="/httpservice/retry/enablejs"]').length) {
-    throw Object.assign(new Error('O Google exige um navegador para apresentar os resultados'),{code:'SEARCH_RESTRICTED'});
+  let $=load(await response.text(),{scriptingEnabled:false});
+  const challenge=()=> $('form#captcha-form, form[action*="/sorry/"], form[action*="consent.google.com"]').length ||
+    /unusual traffic|trafego incomum|before you continue to google|antes de continuar para o google/.test(norm($('title').text()));
+  const requiresBrowser=()=> $('meta[http-equiv="refresh"][content*="/httpservice/retry/enablejs"]').length;
+  if (challenge()) throw restricted();
+  if (requiresBrowser()) {
+    if (!renderPage) throw restricted();
+    const page=await renderPage(address,deadline);
+    if (deadline.aborted) throw deadline.reason;
+    if (!page) throw Object.assign(new Error('O navegador interno não carregou a pesquisa'),{code:'SEARCH_BROWSER_UNAVAILABLE'});
+    if (requiresUser(page.url)) throw restricted();
+    $=load(page.html,{scriptingEnabled:false});
+    if (challenge() || (requiresBrowser() && !$('a[href] h3').length)) throw restricted();
   }
   const organic=$('a[href]:has(h3)').filter((_,anchor)=>!$(anchor).closest('#tads,#bottomads,[data-text-ad]').length);
   const records=organic.map((_,anchor)=>{
     const link=$(anchor);
-    const target=listingAddress(url(link.attr('href'),base)?.href);
+    const target=listingAddress(url(link.attr('href'),googleSearchBase)?.href);
     const title=text(link.find('h3').first().text());
     if (!target || !title || /(?:^|\.)(?:google\.(?:com|com\.br)|googleadservices\.com|doubleclick\.net)$/.test(target.hostname)) return null;
     return {url:target.href,title};
@@ -761,7 +776,7 @@ async function inspect(candidate, user, scrapeFallback, fetcher, now, settings, 
   return parsed;
 }
 
-async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date.now(),onProgress=()=>{}}) {
+async function scan({settings,user,key='',fetcher,previous=[],importUrl,renderGooglePage,now=Date.now(),onProgress=()=>{}}) {
   const configured=Array.isArray(settings.sourceIds)?settings.sourceIds:settings.gupy?['gupy']:[];
   const enabled=JOB_SOURCES.filter((source)=>source.searchable!==false && configured.includes(source.id)).map((source)=>source.id);
   const reads=[];
@@ -939,16 +954,17 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
     track('firecrawl',mapPool(webQueries(settings,user,enabled).slice(0,7),2,providerSearch));
     if (extended) track('alexandria',mapPool([null],1,streamRead(()=>alexandria(discover,key,settings),'alexandria')));
   }
-  if (settings.googleSearch!==false) {
+  const googleQueries=settings.googleSearch!==false?webQueries(settings,user,[]).slice(0,4):[];
+  if (googleQueries.length) {
     const searchGoogle=streamRead(async (query)=>{
       if (googleRestriction) throw googleRestriction;
-      try { return await googleSearch(query,discover); }
+      try { return await googleSearch(query,discover,renderGooglePage,discoveryDeadline); }
       catch (error) {
         if (error.code==='SEARCH_RESTRICTED' || [401,403,429].includes(error.status)) googleRestriction=error;
         throw error;
       }
     },'google');
-    track('google',mapPool(webQueries(settings,user,[]).slice(0,4),1,searchGoogle));
+    track('google',mapPool(googleQueries,1,searchGoogle));
   }
 
   await Promise.all(reads);
@@ -996,6 +1012,7 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
     sources:health,
     sourceIssues:issues,
     sourceCounts,
+    googleSearchUrl:googleQueries.length?googleSearchAddress(googleQueries[0]):null,
     totals:{reviewed:results.length,confirmed:checkedResults,matched:jobs.length},
     blocked:(!successful&&!jobs.length) || (!!results.length && !listed),
     partial:Object.values(health).some((status)=>status!=='ok') || results.some(({result})=>result.kind==='unverified')

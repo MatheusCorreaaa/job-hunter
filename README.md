@@ -44,6 +44,7 @@ Se já enviou o currículo por fora, use **Candidaturas → Registro manual** pa
 ## Como a busca funciona
 
 - **Fontes.** Em cada rodada, o radar consulta os portais selecionados e pesquisa palavras-chave no Google e no Firecrawl em paralelo. As fontes podem ser configuradas em **Fontes e contas**. As buscas públicas funcionam sem chave de API e estão sujeitas aos limites de cada serviço.
+- **Google.** Se a página precisar de JavaScript, o radar renderiza a pesquisa no navegador interno. Quando a consulta automática ficar indisponível, **Abrir pesquisa no Google** abre as mesmas palavras-chave dentro do aplicativo.
 - **Verificação.** Para entrar no radar, a vaga deve ter sido publicada nos últimos 30 dias e ter uma página original e um caminho de candidatura verificáveis.
 - **Horários.** O app consulta as fontes às **08h, 16h e 22h**, no horário de Brasília, enquanto estiver em execução. Em **Configurações**, você pode conferir a próxima rodada. O radar notifica novas correspondências e sinaliza falhas persistentes na busca.
 - **Portais.** Em **Fontes e contas**, confira quantos anúncios foram avaliados, tiveram a situação confirmada e combinaram com o perfil. Quando um portal recusa ou limita a consulta automática, o radar mantém as outras fontes em busca. Catho e 99jobs ficam em **Portais de candidatura** para acesso manual.
@@ -52,7 +53,7 @@ Se já enviou o currículo por fora, use **Candidaturas → Registro manual** pa
 
 Ao entrar em uma conta Job Hunter, o perfil, as preferências do radar, as vagas salvas e as candidaturas são sincronizados pelo Supabase. O PDF do currículo e as sessões dos portais ficam no computador. As consultas do radar usam fontes públicas. O envio de cada candidatura é feito por você no formulário do portal.
 
-Quando a ponte Muse está configurada para a sua conta, as vagas recebidas passam pelos filtros do radar durante a sincronização. [Configuração e contrato da ponte Muse](supabase/README.md)
+Quando a ponte Muse está configurada para a sua conta, **Buscar agora** consulta também as vagas já recebidas. Elas passam pelos mesmos filtros do radar assim que a leitura termina. [Configuração e contrato da ponte Muse](supabase/README.md)
 
 ## Conta e atualizações
 
