@@ -16,7 +16,7 @@ const sourceImage = (source) => '<span class="source-logo" data-fallback="'+esc(
 
 const defaults = {
   demo:true, jobs:[], hiddenJobIds:[], saved:['demo-1'], applications:{}, manualApplications:[], alerts:[], profile:INITIAL_PROFILE,
-  settings:{auto:true, notifications:true, modes:['Remoto','Híbrido','Presencial'], theme:'system', sourceIds:radarSources.map((source)=>source.id), includeSaoPaulo:true, includeInternational:true, firecrawl:true},
+  settings:{auto:true, notifications:true, modes:['Remoto','Híbrido','Presencial'], theme:'system', sourceIds:radarSources.map((source)=>source.id), includeSaoPaulo:true, includeInternational:true, googleSearch:true, firecrawl:true},
   status:{running:false, lastRun:null, nextRun:null, sources:{}}
 };
 
@@ -561,6 +561,7 @@ function sourceStatus(key) {
     timeout:'A consulta excedeu o tempo de espera.',
     network:'Falha na conexão ou na resposta da fonte.',
     format:'A fonte não apresentou uma lista pública reconhecível.',
+    'search-restricted':'O Google solicitou uma verificação de acesso. A busca continuou nas demais fontes.',
     unverified:'Parte dos anúncios não pôde ser confirmada.',
     restricted:'A página da vaga pede login ou verificação de acesso.',
     'no-date':'Há anúncios sem data de publicação confirmada.',
@@ -568,10 +569,10 @@ function sourceStatus(key) {
   };
   const issues=state.status.sourceIssues?.[key] || [];
   const reasons=issues.map((issue)=>messages[issue] || (issue.startsWith('http-')?'Resposta HTTP '+issue.slice(5)+'.':''));
-  const blocked=lastResult==='error' && issues.includes('http-403');
+  const blocked=lastResult==='error' && (issues.includes('http-403') || issues.includes('search-restricted'));
   const label=blocked?'Acesso automático recusado':entry[0];
   const summary=counts?.reviewed?counts.confirmed+' de '+counts.reviewed+' anúncios confirmados':lastResult==='ok' && state.status.totals?'Nenhum anúncio selecionado para checagem':'';
-  const matched=key==='firecrawl'?'':counts?.matched?' · '+counts.matched+' no radar':'';
+  const matched=counts?.matched?' · '+counts.matched+' no radar':'';
   return '<span class="source-status"><span class="pill '+entry[1]+'">'+label+'</span>'+
     (summary?'<small class="source-coverage">'+summary+matched+'</small>':'')+
     (reasons.length?'<small>'+reasons.map(esc).join(' ')+'</small>':'')+'</span>';
@@ -583,7 +584,10 @@ function sourcesPage() {
   return title('Fontes e contas','Escolha onde o radar busca vagas e abra os portais para se candidatar.')+
     '<div class="settings-grid sources-grid"><section class="panel"><h2>Busca de vagas</h2>'+
     (totals?'<p class="scan-summary">Última busca · '+totals.reviewed+(totals.reviewed===1?' anúncio avaliado':' anúncios avaliados')+' · '+totals.confirmed+' com situação confirmada · '+totals.matched+(totals.matched===1?' compatível':' compatíveis')+'</p>':'')+
-    '<form class="form" id="sourcesForm"><div class="firecrawl-source"><span class="stat-mark">'+icon('globe')+'</span><div>'+
+    '<form class="form" id="sourcesForm"><div class="web-source"><span class="stat-mark">'+icon('search')+'</span><div>'+
+    '<label class="check"><input type="checkbox" name="googleSearch"'+checked(state.settings.googleSearch!==false)+'> Google automático</label>'+
+    '<p>Pesquisa por palavras-chave do radar em cada rodada.</p>'+sourceStatus('google')+'</div></div>'+
+    '<div class="web-source"><span class="stat-mark">'+icon('globe')+'</span><div>'+
     '<label class="check"><input type="checkbox" name="firecrawl"'+checked(state.settings.firecrawl)+'> Firecrawl automático</label>'+
     '<p>Pesquisa pública sem chave de API, sujeita ao limite do serviço.</p>'+sourceStatus('firecrawl')+'</div></div>'+
     '<fieldset class="source-options"><legend>Portais pesquisados</legend><p class="portal-count">'+radarSources.filter((source)=>enabled.includes(source.id)).length+' de '+radarSources.length+' portais selecionados</p>'+
@@ -983,8 +987,9 @@ $('#content').addEventListener('submit',async (event)=>{
     if (form.id==='sourcesForm') {
       if (!desktop) { desktopRequired(); return; }
       const sourceIds=data.getAll('source');
-      if (!sourceIds.length && !data.has('firecrawl')) { notify('Mantenha pelo menos uma fonte.'); return; }
-      await request('updateSources',{sourceIds,firecrawl:data.has('firecrawl')});
+      const googleSearch=data.has('googleSearch'), firecrawl=data.has('firecrawl');
+      if (!sourceIds.length && !googleSearch && !firecrawl) { notify('Mantenha pelo menos uma fonte.'); return; }
+      await request('updateSources',{sourceIds,googleSearch,firecrawl});
     }
     render();
     notify('Alterações salvas');

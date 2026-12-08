@@ -14,7 +14,7 @@ const radar=radarPreferences({
   titles:'Designer de Produto',areas:'Design',levels:['Pleno','Sênior'],
   locations:'Curitiba, PR\nLisboa, Portugal',remoteLocations:'Portugal\nBrasil',useCourse:true
 });
-const settings={modes:['Presencial','Híbrido','Remoto'],sourceIds:['glassdoor'],firecrawl:true,radar};
+const settings={modes:['Presencial','Híbrido','Remoto'],sourceIds:['glassdoor'],googleSearch:false,firecrawl:true,radar};
 
 function ad(properties={}) {
   const data={
@@ -143,4 +143,55 @@ test('confirma um anúncio público encontrado na web quando a lista do portal �
   assert.equal(report.jobs.length,1);
   assert.equal(report.sources.glassdoor,'partial');
   assert.deepEqual(report.sourceIssues.glassdoor,['http-403']);
+});
+
+test('consulta o Google por padrão e inclui somente vagas confirmadas na origem',async ()=>{
+  const company='https://job-boards.greenhouse.io/studio/jobs/12345';
+  const expiredCompany='https://job-boards.greenhouse.io/studio/jobs/67890';
+  const queries=[];
+  const fetcher=async (address,{redirect}={})=>{
+    const target=new URL(address);
+    if (target.hostname==='www.google.com') {
+      assert.equal(redirect,'manual');
+      queries.push(target.searchParams);
+      const result=(url)=>'<a href="/url?q='+encodeURIComponent(url)+'"><h3>Designer de Produto Pleno</h3></a>';
+      return new Response('<main>'+result(company)+result(expiredCompany)+
+        '<div id="tads">'+result('https://job-boards.greenhouse.io/studio/jobs/111')+'</div></main>');
+    }
+    assert.ok([company,expiredCompany].includes(address));
+    return new Response(ad(address===expiredCompany?{datePosted:'2026-08-01'}:{}),{headers:{'content-type':'text/html'}});
+  };
+  const {googleSearch,...defaultGoogle}=settings;
+  const result=await scan({settings:{...defaultGoogle,sourceIds:[],firecrawl:false},user,now,fetcher});
+  assert.ok(queries.some((query)=>query.get('q').includes('Designer de Produto') && query.get('q').includes('Curitiba')));
+  assert.ok(queries.some((query)=>query.get('q').includes('remoto')));
+  assert.ok(queries.every((query)=>query.get('tbs')==='qdr:m' && query.get('gl')==='br'));
+  assert.deepEqual(result.jobs.map(({sourceUrl,channel})=>[sourceUrl,channel]),[[company,'Site de carreiras']]);
+  assert.deepEqual(result.sourceCounts.google,{reviewed:2,confirmed:2,matched:1});
+  assert.equal(result.sources.google,'ok');
+});
+
+test('interrompe as consultas ao Google diante da verificação de acesso e mantém o Firecrawl',async ()=>{
+  let googleRequests=0;
+  let firecrawlRequests=0;
+  const fetcher=async (address)=>{
+    const target=new URL(address);
+    if (target.hostname==='www.google.com') {
+      googleRequests++;
+      return new Response(null,{status:302,headers:{location:'https://www.google.com/sorry/index'}});
+    }
+    if (target.hostname==='api.firecrawl.dev') {
+      firecrawlRequests++;
+      return Response.json({data:{web:[{url:original,title:'Designer de Produto Pleno'}]}});
+    }
+    if (address===original) return new Response(ad(),{headers:{'content-type':'text/html'}});
+    return new Response('<html><title>Vagas</title></html>');
+  };
+  const report=await scan({settings:{...settings,googleSearch:true},user,now,fetcher});
+  assert.equal(googleRequests,1);
+  assert.ok(firecrawlRequests>0);
+  assert.equal(report.jobs.length,1);
+  assert.equal(report.sources.google,'error');
+  assert.deepEqual(report.sourceIssues.google,['search-restricted']);
+  assert.equal(report.sources.firecrawl,'ok');
 });
