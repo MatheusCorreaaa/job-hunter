@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { createIngestHandler, type Store } from "./handler.mts";
+import { createIngestHandler, type Credentials, type Store } from "./handler.mts";
 
 const url = Deno.env.get("SUPABASE_URL");
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -28,5 +28,10 @@ const store: Store | null = client && {
 Deno.serve(createIngestHandler({
   secret: Deno.env.get("MUSE_INGEST_SECRET") ?? "",
   owner: Deno.env.get("MUSE_INGEST_USER_ID") ?? "",
+  readCredentials: client ? async () => {
+    const { data, error } = await client.rpc("read_muse_ingest_credentials").maybeSingle<Credentials>();
+    if (error) throw error;
+    return data;
+  } : undefined,
   store,
 }));
