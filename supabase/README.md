@@ -13,6 +13,10 @@ O Muse deve conferir o anúncio original antes do envio. Para vagas remotas, inf
 
 O segredo e a chave de serviço ficam fora do repositório. O aplicativo lê a tabela com a sessão normal da conta, e o RLS permite que cada usuário veja somente as próprias vagas.
 
+### Configuração pelo banco
+
+A função também aceita uma configuração provisionada no esquema privado `job_hunter_private`. A tabela `muse_ingest_credentials` guarda uma única conta destinatária e o SHA-256 do texto hexadecimal de `MUSE_INGEST_SECRET`. A leitura é restrita ao papel de serviço. O Muse usa o segredo original no cabeçalho `x-muse-secret`. Se os dois secrets estiverem configurados no painel, eles têm prioridade sobre a configuração do banco.
+
 ## Contrato e teste
 
 A função atende em `https://<ref-do-projeto>.supabase.co/functions/v1/muse-jobs-ingest`. Configure `MUSE_URL`, `MUSE_USER_ID` e `MUSE_INGEST_SECRET` na sua sessão local e rode os exemplos na raiz do repositório. O teste de envio registrará uma vaga na conta indicada. Use uma conta de teste e um anúncio real que você verificou.

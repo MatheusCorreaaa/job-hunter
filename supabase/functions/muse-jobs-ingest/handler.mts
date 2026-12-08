@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const SECRET = /^[\da-f]{64}$/;
@@ -103,6 +103,11 @@ export type Store = {
   recentUrls(userId: string, since: string, offset: number, size: number): Promise<string[]>;
   upsertJobs(userId: string, jobs: Job[]): Promise<{ inserted: number; updated: number }>;
 };
+export type Credentials = { user_id: string; secret_hash: string };
+
+function hashSecret(secret: string): string {
+  return createHash("sha256").update(secret, "utf8").digest("hex");
+}
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -131,21 +136,28 @@ async function readBody(request: Request): Promise<unknown> {
   }
 }
 
-export function createIngestHandler({ secret, owner, store, clock = Date.now }: {
+export function createIngestHandler({ secret, owner, readCredentials, store, clock = Date.now }: {
   secret: string;
   owner: string;
+  readCredentials?: () => Promise<Credentials | null>;
   store: Store | null;
   clock?: () => number;
 }) {
-  const configured = SECRET.test(secret) && UUID.test(owner) && store !== null;
-  const userId = owner.toLowerCase();
+  const configured = SECRET.test(secret) && UUID.test(owner)
+    ? { user_id: owner, secret_hash: hashSecret(secret) } : null;
 
   return async (request: Request): Promise<Response> => {
-    if (!configured || !store) return json({ error: "Ponte Muse indisponível" }, 503);
+    if ((!configured && !readCredentials) || !store) return json({ error: "Ponte Muse indisponível" }, 503);
     const provided = request.headers.get("x-muse-secret") ?? "";
-    if (!SECRET.test(provided) || !timingSafeEqual(encoder.encode(provided), encoder.encode(secret))) {
+    if (!SECRET.test(provided)) return json({ error: "Credencial inválida" }, 401);
+    const credentials = configured ?? await readCredentials?.().catch(() => null);
+    if (!credentials || !UUID.test(credentials.user_id) || !SECRET.test(credentials.secret_hash)) {
+      return json({ error: "Ponte Muse indisponível" }, 503);
+    }
+    if (!timingSafeEqual(encoder.encode(hashSecret(provided)), encoder.encode(credentials.secret_hash))) {
       return json({ error: "Credencial inválida" }, 401);
     }
+    const userId = credentials.user_id.toLowerCase();
 
     const checkRecipient = (id: unknown) =>
       typeof id !== "string" || !UUID.test(id) ? json({ error: "user_id inválido" }, 400) :

@@ -2,6 +2,7 @@
 
 const test=require('node:test');
 const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
 const {museJobToJob,profile,fingerprints,sourceForUrl}=require('../job-model.cjs');
 const {radarPreferences}=require('../src/workflow.js');
 const {snapshot}=require('../account-sync.cjs');
@@ -48,14 +49,14 @@ test('aplica a cobertura padrão e as preferências da conta a vagas recebidas',
   assert.equal(model({...example,location:'Brasil'},{...settings,radar}),null);
 });
 
-async function harness(store={}) {
+async function harness(store={},options={}) {
   const {createIngestHandler}=await import('../supabase/functions/muse-jobs-ingest/handler.mts');
   const calls=[];
   const handler=createIngestHandler({secret,owner,clock:()=>now,store:{
     recentUrls:async(...args)=>{calls.push(['GET',...args]);return [example.source_url];},
     upsertJobs:async(...args)=>{calls.push(['POST',...args]);return {inserted:args[1].length,updated:0};},
     ...store
-  }});
+  },...options});
   const post=(body,key=secret)=>handler(new Request(endpoint,{
     method:'POST',headers:{'x-muse-secret':key},body:JSON.stringify(body)
   }));
@@ -71,6 +72,21 @@ test('rejeita credencial inválida e impede outro destinatário de ler ou gravar
   assert.deepEqual(calls,[]);
   assert.deepEqual(await (await get()).json(),{source_urls:[example.source_url],next_offset:null});
   assert.deepEqual(calls,[['GET',owner,'2026-11-08T12:00:00.000Z',1000,1000]]);
+});
+
+test('autoriza a ponte com o hash guardado no banco e falha sem configuração',async ()=>{
+  const config={user_id:owner,secret_hash:createHash('sha256').update(secret).digest('hex')};
+  const {calls,get,post}=await harness({},{
+    secret:'',owner:'',readCredentials:async()=>config
+  });
+  assert.equal((await post({user_id:owner,jobs:[example]},'b'.repeat(64))).status,401);
+  assert.equal((await get(other)).status,403);
+  assert.deepEqual(calls,[]);
+  assert.equal((await get()).status,200);
+  const missing=await harness({},{secret:'',owner:'',readCredentials:async()=>null});
+  assert.equal((await missing.get()).status,503);
+  const precedence=await harness({},{readCredentials:async()=>{throw new Error('Indisponível');}});
+  assert.equal((await precedence.get()).status,200);
 });
 
 test('valida o lote e envia uma linha por URL canônica ao banco',async ()=>{
