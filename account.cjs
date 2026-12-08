@@ -137,6 +137,14 @@ function createAccountService(config,storage,openExternal) {
       if (error) throw error;
       return data;
     },
+    async readMuseJobs(id,since) {
+      const {data,error}=await client.from('muse_jobs')
+        .select('source_url,apply_url,title,company,type,mode,location,city,state,published_at,valid_through,required,preferred,description')
+        .eq('user_id',id).gte('published_at',since)
+        .order('published_at',{ascending:false}).order('source_url').limit(200);
+      if (error) throw error;
+      return data ?? [];
+    },
     async writeState(id,previous,payload) {
       const store=client.from('job_hunter_state');
       const result=previous

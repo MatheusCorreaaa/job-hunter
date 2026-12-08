@@ -1,0 +1,4 @@
+project_id = "job-hunter"
+
+[functions.muse-jobs-ingest]
+verify_jwt = false

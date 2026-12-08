@@ -5,7 +5,7 @@ const {load} = require('cheerio');
 const {decodeHTML} = require('entities');
 const {
   DAY,profile,MODES,url,text,norm,full,fresh,expired,canonical,senior,junior,internship,relevant,excluded,
-  skills,gupyHost,fit,fitRadar,jobLevels,careerTerms,sourceForUrl,manualJobDetails,fingerprints,localDate,nextDaily
+  skills,gupyHost,fit,fitRadar,jobLevels,careerTerms,sourceForUrl,manualJobDetails,matchesDefaultArea,fingerprints,localDate,nextDaily
 }=require('./job-model.cjs');
 const JOB_SOURCES=require('./src/sources.js');
 const {searchText}=require('./src/workflow.js');
@@ -189,8 +189,7 @@ function parsePage(html, address, candidate, user, now=Date.now(), settings) {
   const description=posting.description || $('main').html() || '';
   const parsedSections=sections(description,posting);
   const listing=norm(parsedSections.lines.join(' '));
-  const relatedDuties=/\b(?:desenvolver|desenvolvimento|programacao|implementacao|codificar)\b[^.!?]{0,72}\b(?:software|aplicac|scripts|codigo|sistemas|automac|apis?)/.test(listing);
-  if (!radar && !relevant.test(heading) && !(isIntern && /\b(tecnologia|ti|informatica|inovacao|desenvolvimento|acelera|dados)\b/.test(heading) && relatedDuties)) return {kind:'filtered'};
+  if (!radar && !matchesDefaultArea(heading,isIntern,listing)) return {kind:'filtered'};
   const publicMode=norm($('main').text()).slice(0,1250);
   const modeHint=!candidate.workplaceType && /(?:^|[/–|-])\s*(?:hibrid[oa]|hybrid)\b/.test(heading) ? 'hybrid' : candidate.workplaceType;
   const locality=place(posting,{...candidate,sourceId:source?.id,workplaceType:modeHint},listing+' '+publicMode+' '+heading,radar);
