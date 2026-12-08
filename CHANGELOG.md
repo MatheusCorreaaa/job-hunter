@@ -1,5 +1,11 @@
 # Histórico de mudanças
 
+## 0.6.3 · 8 de dezembro de 2026
+
+- Integrei ao radar as vagas recebidas pelo Muse durante a sincronização da conta do Job Hunter.
+- Apliquei os filtros de localidade, modalidade, nível e data do radar às vagas do Muse. O aplicativo calcula a aderência pelo perfil e reúne anúncios repetidos em uma única vaga.
+- Adicionei o status do Muse em **Fontes e contas** e a identificação da origem nos detalhes da vaga.
+
 ## 0.6.2 · 8 de dezembro de 2026
 
 - Adicionei a busca automática por palavras-chave no Google às rodadas manuais e agendadas, em paralelo às consultas aos portais e ao Firecrawl.
