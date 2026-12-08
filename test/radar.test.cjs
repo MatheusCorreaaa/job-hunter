@@ -171,27 +171,32 @@ test('consulta o Google por padrão e inclui somente vagas confirmadas na origem
   assert.equal(result.sources.google,'ok');
 });
 
-test('interrompe as consultas ao Google diante da verificação de acesso e mantém o Firecrawl',async ()=>{
-  let googleRequests=0;
-  let firecrawlRequests=0;
-  const fetcher=async (address)=>{
-    const target=new URL(address);
-    if (target.hostname==='www.google.com') {
-      googleRequests++;
-      return new Response(null,{status:302,headers:{location:'https://www.google.com/sorry/index'}});
-    }
-    if (target.hostname==='api.firecrawl.dev') {
-      firecrawlRequests++;
-      return Response.json({data:{web:[{url:original,title:'Designer de Produto Pleno'}]}});
-    }
-    if (address===original) return new Response(ad(),{headers:{'content-type':'text/html'}});
-    return new Response('<html><title>Vagas</title></html>');
-  };
-  const report=await scan({settings:{...settings,googleSearch:true},user,now,fetcher});
-  assert.equal(googleRequests,1);
-  assert.ok(firecrawlRequests>0);
-  assert.equal(report.jobs.length,1);
-  assert.equal(report.sources.google,'error');
-  assert.deepEqual(report.sourceIssues.google,['search-restricted']);
-  assert.equal(report.sources.firecrawl,'ok');
-});
+for (const [restriction,reply] of [
+  ['verificação de acesso',()=>new Response(null,{status:302,headers:{location:'https://www.google.com/sorry/index'}})],
+  ['um navegador',()=>new Response('<noscript><meta http-equiv="refresh" content="0;url=/httpservice/retry/enablejs?sei=123"></noscript>')]
+]) {
+  test('mantém o Firecrawl quando o Google exige '+restriction,async ()=>{
+    let googleRequests=0;
+    let firecrawlRequests=0;
+    const fetcher=async (address)=>{
+      const target=new URL(address);
+      if (target.hostname==='www.google.com') {
+        googleRequests++;
+        return reply();
+      }
+      if (target.hostname==='api.firecrawl.dev') {
+        firecrawlRequests++;
+        return Response.json({data:{web:[{url:original,title:'Designer de Produto Pleno'}]}});
+      }
+      if (address===original) return new Response(ad(),{headers:{'content-type':'text/html'}});
+      return new Response('<html><title>Vagas</title></html>');
+    };
+    const report=await scan({settings:{...settings,googleSearch:true},user,now,fetcher});
+    assert.equal(googleRequests,1);
+    assert.ok(firecrawlRequests>0);
+    assert.equal(report.jobs.length,1);
+    assert.equal(report.sources.google,'error');
+    assert.deepEqual(report.sourceIssues.google,['search-restricted']);
+    assert.equal(report.sources.firecrawl,'ok');
+  });
+}

@@ -380,7 +380,8 @@ function cleanListing(address, id) {
 function listingAddress(value) {
   let address=url(value);
   if (!address) return null;
-  if (/^(?:www\.)?google\.(?:com|com\.br|pt|co\.uk)$/.test(address.hostname) && address.pathname==='/url') {
+  if (/^(?:www\.)?google\.(?:com|com\.br|pt|co\.uk)$/.test(address.hostname)) {
+    if (address.pathname!=='/url') return null;
     address=url(address.searchParams.get('q') || address.searchParams.get('url'));
     if (!address) return null;
   }
@@ -691,7 +692,7 @@ function webQueries(settings, user, enabled) {
 async function googleSearch({query,country},fetcher) {
   const base='https://www.google.com/search';
   const language=country==='BR'?'pt-BR':'en';
-  const params=new URLSearchParams({q:query,hl:language,gl:country.toLowerCase(),tbs:'qdr:m'});
+  const params=new URLSearchParams({q:query,hl:language,gl:country.toLowerCase(),tbs:'qdr:m',oe:'UTF-8'});
   const response=await fetcher(base+'?'+params,{
     redirect:'manual',headers:{accept:'text/html','accept-language':language},signal:AbortSignal.timeout(7000)
   });
@@ -701,10 +702,13 @@ async function googleSearch({query,country},fetcher) {
     if (target && (target.hostname==='consent.google.com' || /^\/sorry(?:\/|$)/.test(target.pathname))) throw restricted();
   }
   if (!response.ok) throw httpFailure(response.status);
-  const $=load(await response.text());
+  const $=load(await response.text(),{scriptingEnabled:false});
   if ($('form#captcha-form, form[action*="/sorry/"], form[action*="consent.google.com"]').length ||
       /unusual traffic|trafego incomum|before you continue to google|antes de continuar para o google/.test(norm($('title').text()))) {
     throw restricted();
+  }
+  if ($('meta[http-equiv="refresh"][content*="/httpservice/retry/enablejs"]').length) {
+    throw Object.assign(new Error('O Google exige um navegador para apresentar os resultados'),{code:'SEARCH_RESTRICTED'});
   }
   const organic=$('a[href]:has(h3)').filter((_,anchor)=>!$(anchor).closest('#tads,#bottomads,[data-text-ad]').length);
   const records=organic.map((_,anchor)=>{

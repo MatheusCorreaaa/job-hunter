@@ -561,7 +561,7 @@ function sourceStatus(key) {
     timeout:'A consulta excedeu o tempo de espera.',
     network:'Falha na conexão ou na resposta da fonte.',
     format:'A fonte não apresentou uma lista pública reconhecível.',
-    'search-restricted':'O Google solicitou uma verificação de acesso. A busca continuou nas demais fontes.',
+    'search-restricted':'O Google exigiu uma verificação ou um navegador para mostrar os resultados. A busca continuou nas demais fontes.',
     unverified:'Parte dos anúncios não pôde ser confirmada.',
     restricted:'A página da vaga pede login ou verificação de acesso.',
     'no-date':'Há anúncios sem data de publicação confirmada.',
