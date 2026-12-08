@@ -1,5 +1,13 @@
 # Histórico de mudanças
 
+## 0.6.1 · 8 de dezembro de 2026
+
+- Ampliei a busca por termos relacionados à área, ao curso e aos cargos escolhidos. Corrigi a interpretação de ADS para evitar confusão com vagas de publicidade.
+- Corrigi a busca pública do Super Estágios por cidade e curso. Separei a busca por localidade da busca remota para descobrir mais anúncios na web.
+- Reduzi o tempo máximo da busca e a repetição de consultas quando uma fonte sinaliza limite de acesso.
+- Mostrei em **Fontes e contas** quantos anúncios tiveram a situação confirmada, quantos passaram pelos filtros e por que uma fonte ficou parcial.
+- Corrigi a identificação de vagas encerradas e a importação de links diretos de plataformas de recrutamento.
+
 ## 0.6.0
 
 - Adicionou login por código de e-mail e pelo Google.

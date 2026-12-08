@@ -165,4 +165,8 @@ function authorizationNotes(lines) {
   ))].slice(0,5);
 }
 
-module.exports={place,coverageAllows,authorizationNotes};
+function brazilianCities(locations) {
+  return [...new Set(addressesOf({jobLocation:locations}).filter(({country,city})=>country==='BR' && city).map(({city})=>city))];
+}
+
+module.exports={place,coverageAllows,authorizationNotes,brazilianCities};

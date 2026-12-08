@@ -66,7 +66,7 @@ test('busca por palavras-chave, resolve um anúncio do Google e confirma a pági
     return new Response('<html><title>Vagas</title></html>');
   };
   const report=await scan({settings,user,now,fetcher});
-  assert.ok(queries.some((q)=>q.includes('Designer de Produto') && q.includes('Lisboa, Portugal')));
+  assert.ok(queries.some((q)=>q.includes('Designer de Produto') && q.includes('"Lisboa"')));
   assert.deepEqual(report.jobs.map(({sourceUrl,channel})=>[sourceUrl,channel]),[[original,'Glassdoor']]);
   assert.equal((await scan({settings,user,now,fetcher,importUrl:redirected})).kind,'verified');
   assert.equal((await scan({settings,user,now,fetcher,importUrl:'https://www.google.com/search?q=vagas'})).kind,'unverified');
@@ -79,4 +79,65 @@ test('usa o curso como termo e rejeita vagas expiradas ou sem candidatura verifi
   assert.equal(parsePage(ad({datePosted:'2026-09-01'}),original,{},user,now,settings).kind,'closed');
   const noLink=ad().replace('<a href="https://example.com/candidatura">Candidatar-se</a>','');
   assert.equal(parsePage(noLink,original,{},user,now,settings).kind,'unverified');
+});
+
+test('distingue um anúncio encerrado de uma menção a vagas encerradas no rodapé',()=>{
+  const withFooter=ad().replace('</main>','<p>Consulte outras vagas encerradas no portal.</p></main>');
+  assert.equal(parsePage(withFooter,original,{},user,now,settings).kind,'verified');
+  const closed=ad().replace('</main>','<p role="alert">Vaga encerrada</p></main>');
+  assert.equal(parsePage(closed,original,{},user,now,settings).kind,'closed');
+});
+
+test('busca o Super Estágios por cidade e palavras-chave e aceita sinônimos da área de software',()=>{
+  const softwareRadar=radarPreferences({levels:['Estágio','Júnior'],locations:'Rio de Janeiro, RJ\nLisboa, Portugal',useCourse:true});
+  const softwareSettings={...settings,radar:softwareRadar};
+  const pages=publicListings('superestagios',softwareSettings,profile).map(({url})=>new URL(url));
+  assert.ok(pages.some(({pathname})=>pathname==='/vagas/rio-de-janeiro'));
+  assert.ok(!pages.some(({pathname})=>pathname==='/vagas/lisboa'));
+  assert.ok(pages.some(({searchParams})=>searchParams.get('q')===profile.course));
+  assert.ok(fitRadar({title:'Desenvolvedora Júnior',type:'Júnior',required:[],preferred:[],description:''},profile,softwareRadar,now));
+  assert.ok(fitRadar({title:'Estágio em ADS',type:'Estágio',required:[],preferred:[],description:''},profile,softwareRadar,now));
+  assert.equal(fitRadar({title:'Analista de RH Júnior',type:'Júnior',required:[],preferred:[],description:''},profile,softwareRadar,now),null);
+  assert.equal(fitRadar({title:'Especialista em Google Ads Júnior',type:'Júnior',required:['Google Ads'],preferred:[],description:''},profile,softwareRadar,now),null);
+  assert.equal(fitRadar({title:'Advogado Júnior Trabalhista',type:'Júnior',required:[],preferred:[],description:'Análise de processos, desenvolvimento profissional e familiaridade com sistemas jurídicos'},profile,softwareRadar,now),null);
+});
+
+test('continua por outras fontes após bloqueio e informa quantos anúncios foram confirmados',async ()=>{
+  const blockedUrl='https://www.linkedin.com/jobs/view/123456789';
+  let linkedInRequests=0;
+  let scrapeRequests=0;
+  const fetcher=async (address,options)=>{
+    const target=new URL(address);
+    if (target.hostname==='www.linkedin.com') {
+      linkedInRequests++;
+      return new Response(null,{status:429});
+    }
+    if (address===original) return new Response(ad(),{headers:{'content-type':'text/html'}});
+    if (target.pathname==='/v2/search') {
+      assert.equal(options.headers.authorization,undefined);
+      return Response.json({data:{web:[{url:original,title:'Designer de Produto Pleno'},{url:blockedUrl,title:'Designer de Produto Pleno'}]}});
+    }
+    if (target.pathname==='/v2/scrape') scrapeRequests++;
+    return new Response('<html><title>Vagas</title></html>');
+  };
+  const report=await scan({settings:{...settings,sourceIds:['glassdoor','linkedin']},user,now,fetcher});
+  assert.equal(report.jobs.length,1);
+  assert.equal(linkedInRequests,1);
+  assert.equal(scrapeRequests,0);
+  assert.equal(report.sources.linkedin,'limited');
+  assert.equal(report.sources.firecrawl,'partial');
+  assert.deepEqual(report.sourceCounts.glassdoor,{reviewed:1,confirmed:1,matched:1});
+  assert.deepEqual(report.totals,{reviewed:2,confirmed:1,matched:1});
+});
+
+test('confirma um anúncio público encontrado na web quando a lista do portal é recusada',async ()=>{
+  const fetcher=async (address)=>{
+    if (address===original) return new Response(ad(),{headers:{'content-type':'text/html'}});
+    if (new URL(address).hostname==='api.firecrawl.dev') return Response.json({data:{web:[{url:original,title:'Designer de Produto Pleno'}]}});
+    return new Response(null,{status:403});
+  };
+  const report=await scan({settings,user,now,fetcher});
+  assert.equal(report.jobs.length,1);
+  assert.equal(report.sources.glassdoor,'partial');
+  assert.deepEqual(report.sourceIssues.glassdoor,['http-403']);
 });
