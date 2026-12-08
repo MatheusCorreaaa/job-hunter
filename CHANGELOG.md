@@ -1,5 +1,11 @@
 # Histórico de mudanças
 
+## 0.6.4 · 8 de dezembro de 2026
+
+- Liguei a consulta ao Muse ao botão **Buscar agora**. As vagas recebidas aparecem assim que a leitura do Supabase termina, em paralelo à busca nos portais.
+- Apliquei o ícone do Muse em **Fontes e contas** e nos cartões e detalhes das vagas.
+- Usei o navegador interno quando o Google exige JavaScript e adicionei um botão para abrir a pesquisa quando a consulta automática fica indisponível.
+
 ## 0.6.3 · 8 de dezembro de 2026
 
 - Integrei ao radar as vagas recebidas pelo Muse durante a sincronização da conta do Job Hunter.

@@ -25,7 +25,7 @@ if (testDataDir) app.setPath('userData',testDataDir);
 if (process.platform==='win32') app.setAppUserModelId(WINDOWS_APP_ID);
 
 const defaultSettings={auto:true,notifications:true,modes:MODES,theme:'system',sourceIds:SOURCE_IDS,sourceCatalogueVersion:SOURCE_CATALOGUE_VERSION,includeSaoPaulo:true,includeInternational:true,googleSearch:true,firecrawl:true,alexandria:false};
-const blankStatus={lastRun:null,lastSuccess:null,nextRun:null,failures:0,firstFailure:null,persistentAlert:false,lastScheduledSlot:null,scheduledRuns:[],sources:{},sourceIssues:{},sourceCounts:{},totals:null};
+const blankStatus={lastRun:null,lastSuccess:null,nextRun:null,failures:0,firstFailure:null,persistentAlert:false,lastScheduledSlot:null,scheduledRuns:[],sources:{},sourceIssues:{},sourceCounts:{},totals:null,googleSearchUrl:null};
 const initial={demo:true,jobs:[],saved:['demo-1'],applications:{},manualApplications:[],alerts:[],seen:[],dismissed:[],profile,settings:defaultSettings,status:blankStatus,resumePath:'',encryptedKey:''};
 const homePage=path.join(__dirname,'src','index.html');
 const localPage=pathToFileURL(homePage).href;
@@ -50,6 +50,7 @@ let syncStatus='idle';
 let syncTimer;
 let syncInterval;
 let syncTask;
+let musePull;
 let museStatus=null;
 let activeRequests=0;
 let updates;
@@ -109,7 +110,7 @@ function state() {
     manualApplications:data.manualApplications.map((entry)=>manualJobDetails(entry,data.profile)),profile:data.profile,settings:data.settings,
     hiddenJobIds:[...data.dismissed.filter((key)=>key.startsWith('demo-')),
       ...(dismissed.size?data.jobs.filter((job)=>fingerprints(job).some((key)=>dismissed.has(key))).map((job)=>job.id):[])],
-    status:{running,lastRun:data.status.lastRun,nextRun:data.status.nextRun,scheduledRuns,sources:data.status.sources,sourceIssues:data.status.sourceIssues,sourceCounts:data.status.sourceCounts,totals:data.status.totals,progress:searchProgress,muse:museStatus}
+    status:{running,lastRun:data.status.lastRun,nextRun:data.status.nextRun,scheduledRuns,sources:data.status.sources,sourceIssues:data.status.sourceIssues,sourceCounts:data.status.sourceCounts,totals:data.status.totals,progress:searchProgress,muse:museStatus,googleSearchUrl:data.status.googleSearchUrl}
   };
 }
 
@@ -228,21 +229,84 @@ function mergeJobs(result,now=Date.now()) {
 function scanInWorker(options,onProgress) {
   return new Promise((resolve,reject)=>{
     const worker=utilityProcess.fork(path.join(__dirname,'scan-worker.cjs'),[],{serviceName:'Job Hunter · Radar'});
+    const googlePage=googlePageReader();
     radarWorker=worker;
     const interrupted=()=>reject(new Error('A busca foi interrompida.'));
     worker.once('spawn',()=>worker.postMessage(options));
-    worker.on('message',({progress,result,error})=>{
+    worker.on('message',({progress,result,error,google})=>{
       if (progress) { onProgress(progress); return; }
+      if (google) {
+        void googlePage.read(google.address).then((page)=>{
+          if (radarWorker===worker) worker.postMessage({google:{id:google.id,page}});
+        }).catch(()=>{});
+        return;
+      }
       if (error) interrupted();
       else resolve(result);
       worker.kill();
     });
     worker.once('error',interrupted);
     worker.once('exit',()=>{
+      googlePage.close();
       if (radarWorker===worker) radarWorker=null;
       interrupted();
     });
   });
+}
+
+function googlePageReader() {
+  let searchWindow;
+
+  function close() {
+    if (searchWindow && !searchWindow.isDestroyed()) searchWindow.destroy();
+    searchWindow=null;
+  }
+
+  return {
+    close,
+    async read(address) {
+      const target=url(address);
+      if (!target || target.hostname!=='www.google.com' || target.pathname!=='/search') return null;
+      const timeout=setTimeout(close,6500);
+      try {
+        if (!searchWindow) {
+          const isolated=session.fromPartition('jobhunter-google-search');
+          isolated.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
+          isolated.setPermissionCheckHandler(()=>false);
+          // Searches only need rendered public results. Ignore download requests in this session.
+          isolated.removeListener('will-download',denyGoogleDownload);
+          isolated.on('will-download',denyGoogleDownload);
+          searchWindow=new BrowserWindow({show:false,webPreferences:{session:isolated,sandbox:true,
+            contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
+          const contents=searchWindow.webContents;
+          contents.setWindowOpenHandler(()=>({action:'deny'}));
+          for (const topic of ['will-navigate','will-redirect','will-frame-navigate']) {
+            contents.on(topic,(event,details)=>{
+              const next=url(typeof details==='string'?details:details.url);
+              if (!next || !['www.google.com','consent.google.com'].includes(next.hostname)) event.preventDefault();
+            });
+          }
+        }
+        const contents=searchWindow.webContents;
+        await contents.loadURL(target.href);
+        const html=await contents.executeJavaScript(`(() => {
+          const root=document.documentElement.cloneNode(true);
+          root.querySelectorAll('script,style').forEach(node=>node.remove());
+          return root.outerHTML.slice(0,1500000);
+        })()`);
+        return {url:contents.getURL(),html};
+      } catch {
+        close();
+        return null;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  };
+}
+
+function denyGoogleDownload(event) {
+  event.preventDefault();
 }
 
 async function run(scheduled=false) {
@@ -259,6 +323,7 @@ async function run(scheduled=false) {
   searchProgress={checked:0,queued:0};
   clearTimeout(timer);
   publish();
+  const muse=pullMuseJobs(account);
   const settings={...data.settings,modes:[...data.settings.modes]};
   const user={...data.profile};
   const key=apiKey();
@@ -293,6 +358,7 @@ async function run(scheduled=false) {
   const previous=data.jobs.filter((job)=>job.channel!=='Muse' && fresh(job.publishedAt,began) && !expired(job.validThrough,began));
   try { result=await scanInWorker({settings,user,key,previous,now:began},onProgress); }
   catch { result={jobs:[],closedUrls:[],blocked:true,partial:true}; }
+  await muse;
   clearTimeout(progressTimer);
   if (quitting) return;
   const stamp=Date.now();
@@ -313,6 +379,7 @@ async function run(scheduled=false) {
   data.status.sources=result.sources || {};
   data.status.sourceIssues=result.sourceIssues || {};
   data.status.sourceCounts=result.sourceCounts || {};
+  data.status.googleSearchUrl=result.googleSearchUrl || null;
   data.status.totals=result.totals || null;
   for (const job of mergeJobs({...result,jobs:result.jobs.filter((item)=>coverageAllows(item,data.settings))})) {
     discoveredJobs.set(job.id,job);
@@ -556,18 +623,29 @@ function scheduleSync(delay=650) {
   syncTimer=setTimeout(()=>void syncAccount(),delay);
 }
 
-async function pullMuseJobs(current) {
-  if (account!==current || data.demo) return;
+function pullMuseJobs(current) {
+  if (!current || account!==current || data.demo || quitting) return;
+  if (musePull?.account===current) return musePull.promise;
+  const promise=refreshMuseJobs(current).catch(()=>{
+    if (account===current && !data.demo && !quitting) { museStatus='error'; publish(); }
+  }).finally(()=>{
+    if (musePull?.promise===promise) musePull=null;
+  });
+  musePull={account:current,promise};
+  return promise;
+}
+
+async function refreshMuseJobs(current) {
   let rows;
   try {
     rows=await accountService.readMuseJobs(current.id,new Date(Date.now()-30*DAY).toISOString());
   } catch (error) {
-    if (account!==current || data.demo) return;
+    if (account!==current || data.demo || quitting) return;
     const status=['42P01','PGRST205'].includes(error.code)?'unavailable':'error';
     if (museStatus!==status) { museStatus=status; publish(); }
     return;
   }
-  if (account!==current || data.demo) return;
+  if (account!==current || data.demo || quitting) return;
   const now=Date.now();
   const jobs=rows.map((row)=>museJobToJob(row,data.profile,data.settings,now)).filter(Boolean);
   const oldJobs=data.jobs;
@@ -771,6 +849,11 @@ const commands={
     const source=JOB_SOURCES.find((entry)=>entry.id===portal);
     if (source?.url) return openBrowser(source.url);
     throw new Error('Vaga ou portal indisponível.');
+  },
+  openGoogleSearch:()=>{
+    const address=url(data.status.googleSearchUrl);
+    if (address?.hostname!=='www.google.com' || address.pathname!=='/search') throw new Error('Faça uma busca para preparar a pesquisa no Google.');
+    return openBrowser(address.href);
   },
   openManualSite:({id})=>{
     const address=manualSite(id);
