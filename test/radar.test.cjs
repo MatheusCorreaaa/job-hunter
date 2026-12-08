@@ -48,6 +48,8 @@ test('aceita uma segunda localidade e verifica a elegibilidade para remoto',()=>
   assert.deepEqual(found.job.remoteLocations,['Portugal']);
   assert.equal(searchCoverage(found.job,settings.modes,{...radar,remoteLocations:['Brasil']}),false);
   assert.equal(parsePage(ad({...remote,applicantLocationRequirements:{name:'Estados Unidos'}}),original,{},user,now,settings).kind,'filtered');
+  const latam=parsePage(ad({...remote,applicantLocationRequirements:{name:'LATAM'}}),original,{},user,now,settings);
+  assert.deepEqual(latam.job.remoteLocations,['Brasil']);
   assert.equal(place({jobLocation:'Rio de Janeiro - RJ'},{},'').regionKey,'rio');
 });
 

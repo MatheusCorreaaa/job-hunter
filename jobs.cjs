@@ -261,7 +261,7 @@ async function fetchPage(fetcher, address) {
   return {kind:'unverified'};
 }
 
-async function gupy(feed, settings, fetcher, now) {
+async function gupy(feed, settings, user, fetcher, now) {
   const found=[];
   for (let offset=0;offset<150;offset+=50) {
     const params=new URLSearchParams({limit:'50',offset:String(offset),sortBy:'publishedDate',sortOrder:'desc',...feed});
@@ -275,8 +275,13 @@ async function gupy(feed, settings, fetcher, now) {
       if (!fresh(record.publishedDate,now) || expired(record.applicationDeadline,now)) continue;
       const foundMode={remote:'Remoto',hybrid:'Híbrido','on-site':'Presencial'}[record.workplaceType];
       if (foundMode && !settings.modes.includes(foundMode)) continue;
+      let discoveryScore=0;
       if (settings.radar) {
-        if (!jobLevels(record.name,record.type).some((level)=>settings.radar.levels.includes(level))) continue;
+        const levels=jobLevels(record.name,record.type);
+        if (!levels.some((level)=>settings.radar.levels.includes(level))) continue;
+        const details={title:record.name,type:levels[0],required:[],preferred:[],description:text(record.description)};
+        discoveryScore=fitRadar(details,user,settings.radar,now)?.score || 0;
+        if (discoveryScore && foundMode && place({}, {...record,sourceId:'gupy'},'',settings.radar)) discoveryScore+=25;
       } else {
         if (senior.test(name)||excluded.test(name)||
             (!isIntern && (!junior.test(name)||!relevant.test(name)))) continue;
@@ -288,20 +293,20 @@ async function gupy(feed, settings, fetcher, now) {
       }
       const address=postingUrl(record.jobUrl,record.id);
       if (address) found.push({url:address,title:record.name,company:record.careerPageName,type:record.type,publishedAt:record.publishedDate,
-          validThrough:record.applicationDeadline,workplaceType:record.workplaceType,city:record.city,state:record.state});
+          validThrough:record.applicationDeadline,workplaceType:record.workplaceType,city:record.city,state:record.state,discoveryScore});
     }
     if (offset+data.data.length >= data.pagination?.total || data.data.length<50 ||
         data.data.some((item)=>Date.parse(item.publishedDate)<now-30*DAY)) break;
   }
-  return found;
+  return found.sort((a,b)=>b.discoveryScore-a.discoveryScore);
 }
 
 function gupyFeeds(settings,user) {
   if (settings.radar) {
     const terms=discoveryTerms(settings.radar,user).slice(0,7);
-    const feeds=terms.map((jobName)=>({jobName}));
-    if (settings.modes.includes('Remoto')) feeds.push(...terms.slice(0,4).map((jobName)=>({jobName,workplaceType:'remote'})));
-    return feeds;
+    const remote=settings.modes.includes('Remoto')?
+      terms.slice(0,5).map((jobName)=>({jobName,workplaceType:'remote'})):[];
+    return interleave([remote,terms.map((jobName)=>({jobName}))]);
   }
   const feeds=[];
   if (settings.modes.includes('Remoto')) {
@@ -878,7 +883,7 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
   }
 
   if (enabled.includes('gupy')) {
-    track('gupy',mapPool(gupyFeeds(settings,user),6,streamRead((feed)=>gupy(feed,settings,discoverListings,now))));
+    track('gupy',mapPool(gupyFeeds(settings,user),6,streamRead((feed)=>gupy(feed,settings,user,discoverListings,now))));
   }
   for (const id of enabled.filter((item)=>item!=='gupy')) {
     const pages=publicListings(id,settings,user);
