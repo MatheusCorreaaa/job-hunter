@@ -24,7 +24,7 @@ const testDataDir=process.env.JOB_HUNTER_TEST_DATA_DIR;
 if (testDataDir) app.setPath('userData',testDataDir);
 if (process.platform==='win32') app.setAppUserModelId(WINDOWS_APP_ID);
 
-const defaultSettings={auto:true,notifications:true,modes:MODES,theme:'system',sourceIds:SOURCE_IDS,sourceCatalogueVersion:SOURCE_CATALOGUE_VERSION,includeSaoPaulo:true,includeInternational:true,firecrawl:true,alexandria:false};
+const defaultSettings={auto:true,notifications:true,modes:MODES,theme:'system',sourceIds:SOURCE_IDS,sourceCatalogueVersion:SOURCE_CATALOGUE_VERSION,includeSaoPaulo:true,includeInternational:true,googleSearch:true,firecrawl:true,alexandria:false};
 const blankStatus={lastRun:null,lastSuccess:null,nextRun:null,failures:0,firstFailure:null,persistentAlert:false,lastScheduledSlot:null,scheduledRuns:[],sources:{},sourceIssues:{},sourceCounts:{},totals:null};
 const initial={demo:true,jobs:[],saved:['demo-1'],applications:{},manualApplications:[],alerts:[],seen:[],dismissed:[],profile,settings:defaultSettings,status:blankStatus,resumePath:'',encryptedKey:''};
 const homePage=path.join(__dirname,'src','index.html');
@@ -68,7 +68,7 @@ function readState(filename=statePath,fallback=initial) {
       settings.sourceCatalogueVersion=SOURCE_CATALOGUE_VERSION;
     }
     const sourceIds=settings.sourceIds.filter((id)=>SOURCE_IDS.includes(id));
-    settings.sourceIds=sourceIds.length || settings.firecrawl?sourceIds:SOURCE_IDS;
+    settings.sourceIds=sourceIds.length || settings.googleSearch || settings.firecrawl?sourceIds:SOURCE_IDS;
     if (!THEMES.includes(settings.theme)) settings.theme='system';
     if (settings.radar) settings.radar=radarPreferences(settings.radar);
     const status={...blankStatus,...stored.status};
@@ -703,11 +703,11 @@ const commands={
     arm();
     return commit();
   },
-  updateSources:({sourceIds,firecrawl})=>{
-    if (!Array.isArray(sourceIds) || sourceIds.some((id)=>!SOURCE_IDS.includes(id)) || (!sourceIds.length&&!firecrawl)) {
+  updateSources:({sourceIds,googleSearch=data.settings.googleSearch,firecrawl})=>{
+    if (!Array.isArray(sourceIds) || sourceIds.some((id)=>!SOURCE_IDS.includes(id)) || (!sourceIds.length&&!googleSearch&&!firecrawl)) {
       throw new Error('Mantenha pelo menos uma fonte de pesquisa.');
     }
-    data.settings={...data.settings,sourceIds:[...new Set(sourceIds)],firecrawl:!!firecrawl};
+    data.settings={...data.settings,sourceIds:[...new Set(sourceIds)],googleSearch:!!googleSearch,firecrawl:!!firecrawl};
     arm();
     return commit();
   },

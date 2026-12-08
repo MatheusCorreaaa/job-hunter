@@ -380,7 +380,8 @@ function cleanListing(address, id) {
 function listingAddress(value) {
   let address=url(value);
   if (!address) return null;
-  if (/^(?:www\.)?google\.(?:com|com\.br|pt|co\.uk)$/.test(address.hostname) && address.pathname==='/url') {
+  if (/^(?:www\.)?google\.(?:com|com\.br|pt|co\.uk)$/.test(address.hostname)) {
+    if (address.pathname!=='/url') return null;
     address=url(address.searchParams.get('q') || address.searchParams.get('url'));
     if (!address) return null;
   }
@@ -541,6 +542,7 @@ function listingFailure(message) {
 function sourceIssue(error) {
   const {status,code,name}=error;
   if (Number.isInteger(status)) return 'http-'+status;
+  if (code==='SEARCH_RESTRICTED') return 'search-restricted';
   if (code==='LISTING_FORMAT') return 'format';
   if (name==='TimeoutError' || name==='AbortError' || ['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'].includes(error.cause?.code)) return 'timeout';
   return 'network';
@@ -687,6 +689,42 @@ function webQueries(settings, user, enabled) {
   return queries;
 }
 
+async function googleSearch({query,country},fetcher) {
+  const base='https://www.google.com/search';
+  const language=country==='BR'?'pt-BR':'en';
+  const params=new URLSearchParams({q:query,hl:language,gl:country.toLowerCase(),tbs:'qdr:m',oe:'UTF-8'});
+  const response=await fetcher(base+'?'+params,{
+    redirect:'manual',headers:{accept:'text/html','accept-language':language},signal:AbortSignal.timeout(7000)
+  });
+  const restricted=()=>Object.assign(new Error('O Google pediu uma verificação de acesso'),{code:'SEARCH_RESTRICTED'});
+  if ([301,302,303,307,308].includes(response.status)) {
+    const target=url(response.headers.get('location'),base);
+    if (target && (target.hostname==='consent.google.com' || /^\/sorry(?:\/|$)/.test(target.pathname))) throw restricted();
+  }
+  if (!response.ok) throw httpFailure(response.status);
+  const $=load(await response.text(),{scriptingEnabled:false});
+  if ($('form#captcha-form, form[action*="/sorry/"], form[action*="consent.google.com"]').length ||
+      /unusual traffic|trafego incomum|before you continue to google|antes de continuar para o google/.test(norm($('title').text()))) {
+    throw restricted();
+  }
+  if ($('meta[http-equiv="refresh"][content*="/httpservice/retry/enablejs"]').length) {
+    throw Object.assign(new Error('O Google exige um navegador para apresentar os resultados'),{code:'SEARCH_RESTRICTED'});
+  }
+  const organic=$('a[href]:has(h3)').filter((_,anchor)=>!$(anchor).closest('#tads,#bottomads,[data-text-ad]').length);
+  const records=organic.map((_,anchor)=>{
+    const link=$(anchor);
+    const target=listingAddress(url(link.attr('href'),base)?.href);
+    const title=text(link.find('h3').first().text());
+    if (!target || !title || /(?:^|\.)(?:google\.(?:com|com\.br)|googleadservices\.com|doubleclick\.net)$/.test(target.hostname)) return null;
+    return {url:target.href,title};
+  }).get();
+  if (!records.length && !organic.length &&
+      !/nenhum resultado|nao encontrou nenhum documento|did not match any documents|no results found/.test(norm($('body').text()))) {
+    throw listingFailure('O Google retornou uma página de busca sem resultados reconhecíveis');
+  }
+  return records.slice(0,10);
+}
+
 async function alexandria(fetcher,key,settings) {
   const config={
     prompt:'Use a fonte de vagas Alexandria disponível e retorne até 15 URLs originais de vagas com candidatura em aberto e data de publicação dentro dos últimos 30 dias. Procure estágio ou júnior em desenvolvimento web, front-end, back-end, full-stack, software e IA aplicada compatível com início de carreira. Modalidades habilitadas: '+settings.modes.join(', ')+'. Híbrido e presencial somente na cidade do Rio de Janeiro/RJ. Remoto deve aceitar candidatos no Brasil. Retorne links de vagas individuais publicados pelo empregador ou seu ATS, e ignore anúncios sênior, pleno e expirados.',
@@ -761,6 +799,7 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
   const discoverListings=respectRestrictions(discover);
   const verify=fetchWithin(scanDeadline);
   const verifyListing=respectRestrictions(verify);
+  let googleRestriction;
   let providerLimited=0;
   let scrapeBudget=key ? 8 : 2;
   let scheduled=0;
@@ -828,7 +867,7 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
   }
 
   function enqueue(candidate, earlyOnly=false) {
-    if (scheduled>=100 || scanDeadline.aborted) return;
+    if (scanDeadline.aborted) return;
     const submitted=listingAddress(candidate.url);
     if (!submitted) return;
     const source=sourceForUrl(submitted);
@@ -843,6 +882,7 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
       }
       return;
     }
+    if (scheduled>=100) return;
     if (!candidate.workplaceType && !candidate.type && !likelyTitle(candidate.title) &&
         !/job|vaga|careers|career|recruit|trabalhe|oportunidade|apply/i.test(submitted.pathname)) return;
     if (earlyOnly) {
@@ -900,6 +940,17 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
     track('firecrawl',mapPool(webQueries(settings,user,enabled).slice(0,7),2,providerSearch));
     if (extended) track('alexandria',mapPool([null],1,streamRead(()=>alexandria(discover,key,settings),'alexandria')));
   }
+  if (settings.googleSearch!==false) {
+    const searchGoogle=streamRead(async (query)=>{
+      if (googleRestriction) throw googleRestriction;
+      try { return await googleSearch(query,discover); }
+      catch (error) {
+        if (error.code==='SEARCH_RESTRICTED' || [401,403,429].includes(error.status)) googleRestriction=error;
+        throw error;
+      }
+    },'google');
+    track('google',mapPool(webQueries(settings,user,[]).slice(0,4),1,searchGoogle));
+  }
 
   await Promise.all(reads);
   for (const candidate of interleave(groups)) enqueue(candidate);
@@ -921,6 +972,10 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
     if (identity.some((entry)=>seen.has(entry))) continue;
     for (const entry of identity) seen.add(entry);
     jobs.push(job);
+    for (const label of [source || 'employer',...candidate.providers]) {
+      const counts=sourceCounts[label] ||= {reviewed:0,confirmed:0};
+      counts.matched=(counts.matched || 0)+1;
+    }
   }
   for (const {candidate,result} of results) {
     for (const source of [candidate.sourceId,...candidate.providers].filter(Boolean)) {
@@ -932,11 +987,6 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,now=Date
   }
   for (const [source,counts] of Object.entries(sourceCounts)) {
     if (health[source]==='ok' && counts.reviewed>counts.confirmed) health[source]='partial';
-  }
-  for (const job of jobs) {
-    const source=job.sourceMeta?.sourceId || 'employer';
-    const counts=sourceCounts[source] ||= {reviewed:0,confirmed:0};
-    counts.matched=(counts.matched || 0)+1;
   }
   const checkedResults=results.filter(({result})=>['verified','filtered','closed'].includes(result.kind)).length;
   const successful=Object.values(health).some((status)=>status==='ok'||status==='partial');

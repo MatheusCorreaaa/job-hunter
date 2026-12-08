@@ -43,7 +43,7 @@ Se já enviou o currículo por fora, use **Candidaturas → Registro manual** pa
 
 ## Como a busca funciona
 
-- **Fontes.** O radar combina consultas públicas aos portais selecionados com busca por palavras-chave via Firecrawl. A busca pública do Firecrawl funciona sem chave de API e está sujeita aos limites do serviço.
+- **Fontes.** Em cada rodada, o radar consulta os portais selecionados e pesquisa palavras-chave no Google e no Firecrawl em paralelo. As fontes podem ser configuradas em **Fontes e contas**. As buscas públicas funcionam sem chave de API e estão sujeitas aos limites de cada serviço.
 - **Verificação.** Para entrar no radar, a vaga deve ter sido publicada nos últimos 30 dias e ter uma página original e um caminho de candidatura verificáveis.
 - **Horários.** O app consulta as fontes às **08h, 16h e 22h**, no horário de Brasília, enquanto estiver em execução. Em **Configurações**, você pode conferir a próxima rodada. O radar notifica novas correspondências e sinaliza falhas persistentes na busca.
 - **Portais.** Em **Fontes e contas**, confira quantos anúncios foram avaliados, tiveram a situação confirmada e combinaram com o perfil. Quando um portal recusa ou limita a consulta automática, o radar mantém as outras fontes em busca. Catho e 99jobs ficam em **Portais de candidatura** para acesso manual.

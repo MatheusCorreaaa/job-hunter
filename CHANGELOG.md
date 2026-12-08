@@ -1,5 +1,11 @@
 # Histórico de mudanças
 
+## 0.6.2 · 8 de dezembro de 2026
+
+- Adicionei a busca automática por palavras-chave no Google às rodadas manuais e agendadas, em paralelo às consultas aos portais e ao Firecrawl.
+- Mostrei na tela **Fontes e contas** o resultado da consulta ao Google e quantos anúncios encontrados por ele chegaram ao radar após checagem na origem.
+- Mantive as outras fontes em execução quando o Google pede verificação de acesso ou limita a consulta.
+
 ## 0.6.1 · 8 de dezembro de 2026
 
 - Ampliei a busca por termos relacionados à área, ao curso e aos cargos escolhidos. Corrigi a interpretação de ADS para evitar confusão com vagas de publicidade.
