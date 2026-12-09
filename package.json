@@ -7,7 +7,7 @@
     "undici": "7.30.2"
   },
   "name": "job-hunter",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "productName": "Job Hunter",
   "description": "Radar de vagas e acompanhamento de candidaturas",
   "author": "Matheus Correa",

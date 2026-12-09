@@ -41,3 +41,15 @@ curl -fsS -G "$MUSE_URL" \
 O GET lista `source_urls` publicadas nos últimos 30 dias. Quando `next_offset` vier preenchido, passe esse valor em `offset` para buscar a página seguinte. O Muse pode usar as URLs para enviar só as novas vagas. O banco também deduplica por conta e URL.
 
 Rode `npm run check` e `node --test` para validar o código do aplicativo e o contrato HTTP da ponte.
+
+
+## Busca automática no Jooble
+
+A Edge Function `jooble-search` aceita apenas sessões autenticadas do Job Hunter. O aplicativo envia palavras-chave e localidades e valida os links de vagas retornados antes de exibi-los no radar.
+
+1. Solicite uma chave para o mercado brasileiro no [portal da API do Jooble](https://br.jooble.org/api/about).
+2. Aplique as migrations do projeto e publique `jooble-search` com a [Supabase CLI](https://supabase.com/docs/guides/functions/deploy). A função verifica a sessão no Supabase Auth e usa a configuração JWT registrada em `supabase/config.toml`.
+3. Crie o segredo `JOOBLE_API_KEY` em **Edge Functions → Secrets** no painel do Supabase. Use a chave do Jooble Brasil. O executável do Job Hunter usa apenas a chave pública do Supabase.
+4. Entre no Job Hunter, confirme que o Jooble está marcado em **Fontes e contas** e clique em **Buscar agora**.
+
+O servidor limita cada rodada a quatro consultas, com até 24 consultas por conta e 100 no total por dia UTC para respeitar a [cota gratuita do Jooble](https://help.jooble.org/en/support/solutions/articles/60001448238). O radar alterna as localidades quando há mais de quatro preferências. As outras fontes continuam consultando vagas no exterior de acordo com as preferências. Para usar o Jooble em outro mercado, o provedor exige uma chave daquele país.

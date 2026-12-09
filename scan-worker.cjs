@@ -2,24 +2,25 @@
 
 const {scan,publicFetch}=require('./jobs.cjs');
 const {parentPort}=process;
-let nextGooglePage=0;
-
-function renderGooglePage(address,signal) {
-  if (signal.aborted) return Promise.resolve(null);
-  const id=++nextGooglePage;
-  return new Promise((resolve)=>{
-    function finish(page) {
+function searchJooble(queries,signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve,reject)=>{
+    function cleanup() {
       parentPort.removeListener('message',receive);
       signal.removeEventListener('abort',abort);
-      resolve(page);
     }
     function receive({data}) {
-      if (data.google?.id===id) finish(data.google.page);
+      if (!Array.isArray(data.jooble)) return;
+      cleanup();
+      resolve(data.jooble);
     }
-    const abort=()=>finish(null);
+    function abort() {
+      cleanup();
+      reject(signal.reason);
+    }
     parentPort.on('message',receive);
     signal.addEventListener('abort',abort,{once:true});
-    parentPort.postMessage({google:{id,address}});
+    parentPort.postMessage({jooble:queries});
   });
 }
 
@@ -27,7 +28,7 @@ parentPort.once('message',({data})=>{
   scan({
     ...data,
     fetcher:publicFetch,
-    renderGooglePage,
+    searchJooble,
     onProgress:(progress)=>parentPort.postMessage({progress})
   }).then(
     (result)=>parentPort.postMessage({result}),

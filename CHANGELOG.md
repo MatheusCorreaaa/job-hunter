@@ -1,5 +1,11 @@
 # Histórico de mudanças
 
+## 0.6.5 · 9 de dezembro de 2026
+
+- Integrei a API oficial do Jooble à busca automática de vagas no Brasil. As consultas usam as palavras-chave e localidades do radar, com ativação centralizada no Supabase.
+- Mantive a pesquisa por palavras-chave do Google acessível pelo botão **Abrir pesquisa no Google**.
+- Mostrei quando a integração com o Jooble aguarda ativação ou atinge o limite diário. Os outros portais continuam sendo consultados.
+
 ## 0.6.4 · 8 de dezembro de 2026
 
 - Liguei a consulta ao Muse ao botão **Buscar agora**. As vagas recebidas aparecem assim que a leitura do Supabase termina, em paralelo à busca nos portais.

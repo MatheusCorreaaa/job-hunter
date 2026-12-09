@@ -43,8 +43,9 @@ Se já enviou o currículo por fora, use **Candidaturas → Registro manual** pa
 
 ## Como a busca funciona
 
-- **Fontes.** Em cada rodada, o radar consulta os portais selecionados e pesquisa palavras-chave no Google e no Firecrawl em paralelo. As fontes podem ser configuradas em **Fontes e contas**. As buscas públicas funcionam sem chave de API e estão sujeitas aos limites de cada serviço.
-- **Google.** Se a página precisar de JavaScript, o radar renderiza a pesquisa no navegador interno. Quando a consulta automática ficar indisponível, **Abrir pesquisa no Google** abre as mesmas palavras-chave dentro do aplicativo.
+- **Fontes.** Em cada rodada, o radar consulta os portais selecionados e pesquisa palavras-chave pelo Firecrawl em paralelo, respeitando os limites de cada serviço. Você pode ajustar essas fontes em **Fontes e contas**.
+- **Jooble.** A API oficial pesquisa vagas no Brasil para quem está conectado ao Job Hunter. As palavras-chave usam os cargos, níveis e modalidades escolhidos. A chave é configurada pelo administrador no servidor. [Configuração do Jooble](supabase/README.md#busca-automática-no-jooble)
+- **Google.** Use **Abrir pesquisa no Google** em **Fontes e contas** para pesquisar manualmente com as palavras-chave do perfil. Para salvar uma vaga encontrada, use **Importar link** no radar.
 - **Verificação.** Para entrar no radar, a vaga deve ter sido publicada nos últimos 30 dias e ter uma página original e um caminho de candidatura verificáveis.
 - **Horários.** O app consulta as fontes às **08h, 16h e 22h**, no horário de Brasília, enquanto estiver em execução. Em **Configurações**, você pode conferir a próxima rodada. O radar notifica novas correspondências e sinaliza falhas persistentes na busca.
 - **Portais.** Em **Fontes e contas**, confira quantos anúncios foram avaliados, tiveram a situação confirmada e combinaram com o perfil. Quando um portal recusa ou limita a consulta automática, o radar mantém as outras fontes em busca. Catho e 99jobs ficam em **Portais de candidatura** para acesso manual.
