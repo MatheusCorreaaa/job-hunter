@@ -137,6 +137,14 @@ function createAccountService(config,storage,openExternal) {
       if (error) throw error;
       return data;
     },
+    async searchJooble(queries,signal) {
+      const {data,error,response}=await client.functions.invoke('jooble-search',{body:{queries},signal});
+      if (error) {
+        const issue=response?.status===401?'jooble-sign-in':response?.status===429?'http-429':'jooble-service';
+        return queries.map(()=>({issue}));
+      }
+      return data?.results;
+    },
     async readMuseJobs(id,since) {
       const {data,error}=await client.from('muse_jobs')
         .select('source_url,apply_url,title,company,type,mode,location,city,state,published_at,valid_through,required,preferred,description')

@@ -24,8 +24,8 @@ const testDataDir=process.env.JOB_HUNTER_TEST_DATA_DIR;
 if (testDataDir) app.setPath('userData',testDataDir);
 if (process.platform==='win32') app.setAppUserModelId(WINDOWS_APP_ID);
 
-const defaultSettings={auto:true,notifications:true,modes:MODES,theme:'system',sourceIds:SOURCE_IDS,sourceCatalogueVersion:SOURCE_CATALOGUE_VERSION,includeSaoPaulo:true,includeInternational:true,googleSearch:true,firecrawl:true,alexandria:false};
-const blankStatus={lastRun:null,lastSuccess:null,nextRun:null,failures:0,firstFailure:null,persistentAlert:false,lastScheduledSlot:null,scheduledRuns:[],sources:{},sourceIssues:{},sourceCounts:{},totals:null,googleSearchUrl:null};
+const defaultSettings={auto:true,notifications:true,modes:MODES,theme:'system',sourceIds:SOURCE_IDS,sourceCatalogueVersion:SOURCE_CATALOGUE_VERSION,includeSaoPaulo:true,includeInternational:true,firecrawl:true,alexandria:false};
+const blankStatus={lastRun:null,lastSuccess:null,nextRun:null,failures:0,firstFailure:null,persistentAlert:false,lastScheduledSlot:null,scheduledRuns:[],sources:{},sourceIssues:{},sourceCounts:{},totals:null};
 const initial={demo:true,jobs:[],saved:['demo-1'],applications:{},manualApplications:[],alerts:[],seen:[],dismissed:[],profile,settings:defaultSettings,status:blankStatus,resumePath:'',encryptedKey:''};
 const homePage=path.join(__dirname,'src','index.html');
 const localPage=pathToFileURL(homePage).href;
@@ -70,7 +70,8 @@ function readState(filename=statePath,fallback=initial) {
       settings.sourceCatalogueVersion=SOURCE_CATALOGUE_VERSION;
     }
     const sourceIds=settings.sourceIds.filter((id)=>SOURCE_IDS.includes(id));
-    settings.sourceIds=sourceIds.length || settings.googleSearch || settings.firecrawl?sourceIds:SOURCE_IDS;
+    settings.sourceIds=sourceIds.length || settings.firecrawl?sourceIds:SOURCE_IDS;
+    delete settings.googleSearch;
     if (!THEMES.includes(settings.theme)) settings.theme='system';
     if (settings.radar) settings.radar=radarPreferences(settings.radar);
     const status={...blankStatus,...stored.status};
@@ -110,7 +111,7 @@ function state() {
     manualApplications:data.manualApplications.map((entry)=>manualJobDetails(entry,data.profile)),profile:data.profile,settings:data.settings,
     hiddenJobIds:[...data.dismissed.filter((key)=>key.startsWith('demo-')),
       ...(dismissed.size?data.jobs.filter((job)=>fingerprints(job).some((key)=>dismissed.has(key))).map((job)=>job.id):[])],
-    status:{running,lastRun:data.status.lastRun,nextRun:data.status.nextRun,scheduledRuns,sources:data.status.sources,sourceIssues:data.status.sourceIssues,sourceCounts:data.status.sourceCounts,totals:data.status.totals,progress:searchProgress,muse:museStatus,googleSearchUrl:data.status.googleSearchUrl}
+    status:{running,lastRun:data.status.lastRun,nextRun:data.status.nextRun,scheduledRuns,sources:data.status.sources,sourceIssues:data.status.sourceIssues,sourceCounts:data.status.sourceCounts,totals:data.status.totals,progress:searchProgress,muse:museStatus}
   };
 }
 
@@ -229,16 +230,20 @@ function mergeJobs(result,now=Date.now()) {
 function scanInWorker(options,onProgress) {
   return new Promise((resolve,reject)=>{
     const worker=utilityProcess.fork(path.join(__dirname,'scan-worker.cjs'),[],{serviceName:'Job Hunter · Radar'});
-    const googlePage=googlePageReader();
+    const controller=new AbortController();
+    const owner=account?.id;
     radarWorker=worker;
     const interrupted=()=>reject(new Error('A busca foi interrompida.'));
     worker.once('spawn',()=>worker.postMessage(options));
-    worker.on('message',({progress,result,error,google})=>{
+    worker.on('message',({progress,result,error,jooble})=>{
       if (progress) { onProgress(progress); return; }
-      if (google) {
-        void googlePage.read(google.address).then((page)=>{
-          if (radarWorker===worker) worker.postMessage({google:{id:google.id,page}});
-        }).catch(()=>{});
+      if (jooble) {
+        const reply=(records)=>{
+          if (!controller.signal.aborted && radarWorker===worker) worker.postMessage({jooble:records});
+        };
+        const unavailable=(issue)=>jooble.map(()=>({issue}));
+        if (!accountService || !owner || owner!==account?.id) return reply(unavailable('jooble-sign-in'));
+        void accountService.searchJooble(jooble,controller.signal).then(reply,()=>reply(unavailable('jooble-service')));
         return;
       }
       if (error) interrupted();
@@ -247,66 +252,11 @@ function scanInWorker(options,onProgress) {
     });
     worker.once('error',interrupted);
     worker.once('exit',()=>{
-      googlePage.close();
+      controller.abort();
       if (radarWorker===worker) radarWorker=null;
       interrupted();
     });
   });
-}
-
-function googlePageReader() {
-  let searchWindow;
-
-  function close() {
-    if (searchWindow && !searchWindow.isDestroyed()) searchWindow.destroy();
-    searchWindow=null;
-  }
-
-  return {
-    close,
-    async read(address) {
-      const target=url(address);
-      if (!target || target.hostname!=='www.google.com' || target.pathname!=='/search') return null;
-      const timeout=setTimeout(close,6500);
-      try {
-        if (!searchWindow) {
-          const isolated=session.fromPartition('jobhunter-google-search');
-          isolated.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
-          isolated.setPermissionCheckHandler(()=>false);
-          // Searches only need rendered public results. Ignore download requests in this session.
-          isolated.removeListener('will-download',denyGoogleDownload);
-          isolated.on('will-download',denyGoogleDownload);
-          searchWindow=new BrowserWindow({show:false,webPreferences:{session:isolated,sandbox:true,
-            contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
-          const contents=searchWindow.webContents;
-          contents.setWindowOpenHandler(()=>({action:'deny'}));
-          for (const topic of ['will-navigate','will-redirect','will-frame-navigate']) {
-            contents.on(topic,(event,details)=>{
-              const next=url(typeof details==='string'?details:details.url);
-              if (!next || !['www.google.com','consent.google.com'].includes(next.hostname)) event.preventDefault();
-            });
-          }
-        }
-        const contents=searchWindow.webContents;
-        await contents.loadURL(target.href);
-        const html=await contents.executeJavaScript(`(() => {
-          const root=document.documentElement.cloneNode(true);
-          root.querySelectorAll('script,style').forEach(node=>node.remove());
-          return root.outerHTML.slice(0,1500000);
-        })()`);
-        return {url:contents.getURL(),html};
-      } catch {
-        close();
-        return null;
-      } finally {
-        clearTimeout(timeout);
-      }
-    }
-  };
-}
-
-function denyGoogleDownload(event) {
-  event.preventDefault();
 }
 
 async function run(scheduled=false) {
@@ -379,7 +329,6 @@ async function run(scheduled=false) {
   data.status.sources=result.sources || {};
   data.status.sourceIssues=result.sourceIssues || {};
   data.status.sourceCounts=result.sourceCounts || {};
-  data.status.googleSearchUrl=result.googleSearchUrl || null;
   data.status.totals=result.totals || null;
   for (const job of mergeJobs({...result,jobs:result.jobs.filter((item)=>coverageAllows(item,data.settings))})) {
     discoveredJobs.set(job.id,job);
@@ -822,11 +771,11 @@ const commands={
     arm();
     return commit();
   },
-  updateSources:({sourceIds,googleSearch=data.settings.googleSearch,firecrawl})=>{
-    if (!Array.isArray(sourceIds) || sourceIds.some((id)=>!SOURCE_IDS.includes(id)) || (!sourceIds.length&&!googleSearch&&!firecrawl)) {
+  updateSources:({sourceIds,firecrawl})=>{
+    if (!Array.isArray(sourceIds) || sourceIds.some((id)=>!SOURCE_IDS.includes(id)) || (!sourceIds.length&&!firecrawl)) {
       throw new Error('Mantenha pelo menos uma fonte de pesquisa.');
     }
-    data.settings={...data.settings,sourceIds:[...new Set(sourceIds)],googleSearch:!!googleSearch,firecrawl:!!firecrawl};
+    data.settings={...data.settings,sourceIds:[...new Set(sourceIds)],firecrawl:!!firecrawl};
     arm();
     return commit();
   },
@@ -851,9 +800,9 @@ const commands={
     throw new Error('Vaga ou portal indisponível.');
   },
   openGoogleSearch:()=>{
-    const address=url(data.status.googleSearchUrl);
-    if (address?.hostname!=='www.google.com' || address.pathname!=='/search') throw new Error('Faça uma busca para preparar a pesquisa no Google.');
-    return openBrowser(address.href);
+    const search=require('./jobs.cjs').googleSearchUrl(data.settings,data.profile);
+    if (!search) throw new Error('Configure os cargos, níveis e localidades nas preferências do radar.');
+    return openBrowser(search);
   },
   openManualSite:({id})=>{
     const address=manualSite(id);

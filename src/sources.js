@@ -14,7 +14,7 @@ const JOB_SOURCES = [
   {id:'solides', name:'Sólides Vagas', url:'https://vagas.solides.com.br/', domains:['solides.com.br','solides.jobs'], logo:'solides.png', description:'Vagas em empresas que recrutam pela Sólides'},
   {id:'glassdoor', name:'Glassdoor', url:'https://www.glassdoor.com.br/', domains:['glassdoor.com.br','glassdoor.com','glassdoor.co.uk','glassdoor.ca','glassdoor.de','glassdoor.fr','glassdoor.ie','glassdoor.es','glassdoor.com.au'], logo:'glassdoor.png', description:'Anúncios no Brasil e no exterior'},
   {id:'99jobs', name:'99jobs', url:'https://www.99jobs.com/', logo:'99jobs.png', searchable:false, description:'Vagas e programas de estágio e trainee · acesso manual'},
-  {id:'jooble', name:'Jooble', url:'https://br.jooble.org/', domains:['jooble.org'], logo:'jooble.png', description:'Busca de vagas no Brasil e no exterior'},
+  {id:'jooble', name:'Jooble', url:'https://br.jooble.org/', domains:['jooble.org'], logo:'jooble.png', description:'Consulta pela API oficial de vagas no Brasil'},
   {id:'muse', name:'Muse', logo:'muse.png', searchable:false, description:'Vagas recebidas pela conta do Job Hunter'}
 ];
 

@@ -8,8 +8,8 @@ const {
   skills,gupyHost,fit,fitRadar,jobLevels,careerTerms,sourceForUrl,manualJobDetails,matchesDefaultArea,fingerprints,localDate,nextDaily
 }=require('./job-model.cjs');
 const JOB_SOURCES=require('./src/sources.js');
-const {searchText}=require('./src/workflow.js');
-const {place,coverageAllows,authorizationNotes,brazilianCities} = require('./geography.cjs');
+const {searchText,todaySlots}=require('./src/workflow.js');
+const {place,coverageAllows,authorizationNotes,brazilianCities,addressesOf} = require('./geography.cjs');
 const {fetch: httpFetch,EnvHttpProxyAgent} = require('undici');
 const {getCACertificates,setDefaultCACertificates} = require('node:tls');
 
@@ -432,7 +432,6 @@ function personalizedListings(id,settings,user) {
     if (id==='vagas') return {url:'https://www.vagas.com.br/vagas-de-'+slug(subject)};
     if (id==='empregos') return {url:'https://www.empregos.com.br/vagas/'+slug(subject)};
     if (id==='glassdoor') return query('https://www.glassdoor.com/Job/jobs.htm',{'sc.keyword':subject});
-    if (id==='jooble') return {url:'https://br.jooble.org/vagas-de-emprego-'+slug(subject)};
     if (id==='infojobs') return {url:'https://www.infojobs.com.br/vagas-de-emprego-'+slug(subject)+'.aspx'};
     if (id==='solides') return {url:'https://vagas.solides.com.br/'};
     return null;
@@ -478,11 +477,6 @@ function publicListings(id, settings, user=profile) {
     query('https://www.glassdoor.com/Job/jobs.htm',{'sc.keyword':'desenvolvedor júnior',locT:'N',locId:'36'}),
     ...(international?[query('https://www.glassdoor.com/Job/jobs.htm',{'sc.keyword':'software engineer intern'})]:[])
   ];
-  if (id==='jooble') return listings(
-    'https://br.jooble.org/vagas-de-emprego-desenvolvedor-junior/Rio-de-Janeiro%2C-RJ',
-    ...(saoPaulo?['https://br.jooble.org/vagas-de-emprego-desenvolvedor-junior/S%C3%A3o-Paulo%2C-SP']:[]),
-    ...(international?['https://pt.jooble.org/emprego-est%C3%A1gio-inform%C3%A1tica/Lisboa']:[])
-  );
   const subjects=['Estágio Desenvolvimento','Desenvolvedor Júnior'];
   const overseas=[['pt','Portugal','Estágio desenvolvimento software'],['uk','United Kingdom','Junior Software Developer'],['ca','Canada','Software Engineer Intern'],['us','United States','Software Developer Intern']];
   if (id==='indeed') {
@@ -541,8 +535,7 @@ function listingFailure(message) {
 function sourceIssue(error) {
   const {status,code,name}=error;
   if (Number.isInteger(status)) return 'http-'+status;
-  if (code==='SEARCH_RESTRICTED') return 'search-restricted';
-  if (code==='SEARCH_BROWSER_UNAVAILABLE') return 'browser-unavailable';
+  if (['jooble-unconfigured','jooble-credentials','jooble-sign-in','jooble-location','jooble-service','timeout'].includes(code)) return code;
   if (code==='LISTING_FORMAT') return 'format';
   if (name==='TimeoutError' || name==='AbortError' || ['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT'].includes(error.cause?.code)) return 'timeout';
   return 'network';
@@ -689,54 +682,39 @@ function webQueries(settings, user, enabled) {
   return queries;
 }
 
-const googleSearchBase='https://www.google.com/search';
-
-function googleSearchAddress({query,country}) {
-  const language=country==='BR'?'pt-BR':'en';
-  const params=new URLSearchParams({q:query,hl:language,gl:country.toLowerCase(),tbs:'qdr:m',oe:'UTF-8'});
-  return googleSearchBase+'?'+params;
+function googleSearchUrl(settings,user) {
+  const search=webQueries(settings,user,[])[0];
+  if (!search) return null;
+  const {query,country}=search;
+  const params=new URLSearchParams({q:query,hl:country==='BR'?'pt-BR':'en',gl:country.toLowerCase(),tbs:'qdr:m',oe:'UTF-8'});
+  return 'https://www.google.com/search?'+params;
 }
 
-async function googleSearch(query,fetcher,renderPage,deadline) {
-  const address=googleSearchAddress(query);
-  const language=query.country==='BR'?'pt-BR':'en';
-  const response=await fetcher(address,{
-    redirect:'manual',headers:{accept:'text/html','accept-language':language},signal:AbortSignal.timeout(7000)
+function joobleQueries(settings,user,now) {
+  const {radar,modes}=settings;
+  const terms=radar?discoveryTerms(radar,user):['desenvolvimento de software','desenvolvedor'];
+  const levels=radar?radar.levels:['Estágio','Júnior'];
+  if (!terms.length || !levels.length) return [];
+  const local=radar?radar.locations:['Rio de Janeiro, RJ',...(settings.includeSaoPaulo!==false && modes.includes('Híbrido')?['São Paulo, SP']:[])];
+  const locations=local.filter((location)=>addressesOf({jobLocation:location}).every(({country})=>!country || country==='BR'));
+  const scopes=modes.some((mode)=>mode!=='Remoto')?locations.map((location)=>({location,remote:false})):[];
+  const remoteBrazil=!radar || radar.remoteLocations.some((location)=>/\b(brasil|brazil|br|latam|america latina|worldwide|global|mundial)\b/.test(searchText(location)));
+  if (modes.includes('Remoto') && remoteBrazil) scopes.unshift({location:'Brasil',remote:true});
+  if (!scopes.length) return [];
+  // Rotate alternatives and localities by the three scheduled rounds without storing search state.
+  const date=localDate(now);
+  const day=Math.floor(Date.parse(date)/DAY);
+  const slots=todaySlots(date);
+  const round=day*slots.length+Math.max(0,slots.findLastIndex((slot)=>slot<=now));
+  const subject=(term,level)=>level==='Outro' || searchText(term).includes(searchText(level))?term:term+' '+level;
+  const start=(round*4)%scopes.length;
+  return Array.from({length:Math.min(scopes.length,4)},(_,index)=>{
+    const {location,remote}=scopes[(start+index)%scopes.length];
+    const first=subject(terms[0],levels[round%levels.length]);
+    const second=subject(terms[(round+index+1)%terms.length],levels[(round+1)%levels.length]);
+    const keywords=[...new Set([first,second])].map((subject)=>subject+(remote?' remoto':'')).join(', ');
+    return {location,keywords:keywords.slice(0,240)};
   });
-  const restricted=()=>Object.assign(new Error('O Google pediu uma verificação de acesso'),{code:'SEARCH_RESTRICTED'});
-  const requiresUser=(address)=>{
-    const target=url(address,googleSearchBase);
-    return target && (target.hostname==='consent.google.com' || /^\/sorry(?:\/|$)/.test(target.pathname));
-  };
-  if (response.status>=300 && response.status<400 && requiresUser(response.headers.get('location'))) throw restricted();
-  if (!response.ok) throw httpFailure(response.status);
-  let $=load(await response.text(),{scriptingEnabled:false});
-  const challenge=()=> $('form#captcha-form, form[action*="/sorry/"], form[action*="consent.google.com"]').length ||
-    /unusual traffic|trafego incomum|before you continue to google|antes de continuar para o google/.test(norm($('title').text()));
-  const requiresBrowser=()=> $('meta[http-equiv="refresh"][content*="/httpservice/retry/enablejs"]').length;
-  if (challenge()) throw restricted();
-  if (requiresBrowser()) {
-    if (!renderPage) throw restricted();
-    const page=await renderPage(address,deadline);
-    if (deadline.aborted) throw deadline.reason;
-    if (!page) throw Object.assign(new Error('O navegador interno não carregou a pesquisa'),{code:'SEARCH_BROWSER_UNAVAILABLE'});
-    if (requiresUser(page.url)) throw restricted();
-    $=load(page.html,{scriptingEnabled:false});
-    if (challenge() || (requiresBrowser() && !$('a[href] h3').length)) throw restricted();
-  }
-  const organic=$('a[href]:has(h3)').filter((_,anchor)=>!$(anchor).closest('#tads,#bottomads,[data-text-ad]').length);
-  const records=organic.map((_,anchor)=>{
-    const link=$(anchor);
-    const target=listingAddress(url(link.attr('href'),googleSearchBase)?.href);
-    const title=text(link.find('h3').first().text());
-    if (!target || !title || /(?:^|\.)(?:google\.(?:com|com\.br)|googleadservices\.com|doubleclick\.net)$/.test(target.hostname)) return null;
-    return {url:target.href,title};
-  }).get();
-  if (!records.length && !organic.length &&
-      !/nenhum resultado|nao encontrou nenhum documento|did not match any documents|no results found/.test(norm($('body').text()))) {
-    throw listingFailure('O Google retornou uma página de busca sem resultados reconhecíveis');
-  }
-  return records.slice(0,10);
 }
 
 async function alexandria(fetcher,key,settings) {
@@ -776,7 +754,7 @@ async function inspect(candidate, user, scrapeFallback, fetcher, now, settings, 
   return parsed;
 }
 
-async function scan({settings,user,key='',fetcher,previous=[],importUrl,renderGooglePage,now=Date.now(),onProgress=()=>{}}) {
+async function scan({settings,user,key='',fetcher,previous=[],importUrl,searchJooble,now=Date.now(),onProgress=()=>{}}) {
   const configured=Array.isArray(settings.sourceIds)?settings.sourceIds:settings.gupy?['gupy']:[];
   const enabled=JOB_SOURCES.filter((source)=>source.searchable!==false && configured.includes(source.id)).map((source)=>source.id);
   const reads=[];
@@ -813,7 +791,6 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,renderGo
   const discoverListings=respectRestrictions(discover);
   const verify=fetchWithin(scanDeadline);
   const verifyListing=respectRestrictions(verify);
-  let googleRestriction;
   let providerLimited=0;
   let scrapeBudget=key ? 8 : 2;
   let scheduled=0;
@@ -897,7 +874,7 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,renderGo
       return;
     }
     if (scheduled>=100) return;
-    if (!candidate.workplaceType && !candidate.type && !likelyTitle(candidate.title) &&
+    if (!source && !candidate.workplaceType && !candidate.type && !likelyTitle(candidate.title) &&
         !/job|vaga|careers|career|recruit|trabalhe|oportunidade|apply/i.test(submitted.pathname)) return;
     if (earlyOnly) {
       const bucket=source?.id || submitted.hostname;
@@ -939,9 +916,9 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,renderGo
   if (enabled.includes('gupy')) {
     track('gupy',mapPool(gupyFeeds(settings,user),6,streamRead((feed)=>gupy(feed,settings,user,discoverListings,now))));
   }
-  for (const id of enabled.filter((item)=>item!=='gupy')) {
+  for (const id of enabled.filter((item)=>!['gupy','jooble'].includes(item))) {
     const pages=publicListings(id,settings,user);
-    const concurrency=['linkedin','indeed','jobbol','glassdoor','jooble','riovagas'].includes(id)?1:2;
+    const concurrency=['linkedin','indeed','jobbol','glassdoor','riovagas'].includes(id)?1:2;
     if (pages.length) track(id,mapPool(pages,concurrency,streamRead((page)=>collectListings(page,id,discoverListings,now,settings.radar))));
   }
   if (settings.firecrawl) {
@@ -954,17 +931,22 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,renderGo
     track('firecrawl',mapPool(webQueries(settings,user,enabled).slice(0,7),2,providerSearch));
     if (extended) track('alexandria',mapPool([null],1,streamRead(()=>alexandria(discover,key,settings),'alexandria')));
   }
-  const googleQueries=settings.googleSearch!==false?webQueries(settings,user,[]).slice(0,4):[];
-  if (googleQueries.length) {
-    const searchGoogle=streamRead(async (query)=>{
-      if (googleRestriction) throw googleRestriction;
-      try { return await googleSearch(query,discover,renderGooglePage,discoveryDeadline); }
-      catch (error) {
-        if (error.code==='SEARCH_RESTRICTED' || [401,403,429].includes(error.status)) googleRestriction=error;
-        throw error;
+  if (enabled.includes('jooble')) {
+    const queries=joobleQueries(settings,user,now);
+    const submit=streamRead(async (jobs)=>jobs,'jooble');
+    const error=(code)=>({error:code==='http-429'?httpFailure(429):{code}});
+    track('jooble',(async ()=>{
+      if (!queries.length) return [error('jooble-location')];
+      if (!searchJooble) return [error('jooble-sign-in')];
+      try {
+        const records=await searchJooble(queries,discoveryDeadline);
+        if (!Array.isArray(records) || records.length!==queries.length) return [error('LISTING_FORMAT')];
+        return Promise.all(records.map(async (record)=>Array.isArray(record?.jobs)?
+          {value:await submit(record.jobs)}:error(record?.issue)));
+      } catch (failure) {
+        return [{error:failure}];
       }
-    },'google');
-    track('google',mapPool(googleQueries,1,searchGoogle));
+    })());
   }
 
   await Promise.all(reads);
@@ -987,13 +969,13 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,renderGo
     if (identity.some((entry)=>seen.has(entry))) continue;
     for (const entry of identity) seen.add(entry);
     jobs.push(job);
-    for (const label of [source || 'employer',...candidate.providers]) {
+    for (const label of new Set([source || 'employer',...candidate.providers])) {
       const counts=sourceCounts[label] ||= {reviewed:0,confirmed:0};
       counts.matched=(counts.matched || 0)+1;
     }
   }
   for (const {candidate,result} of results) {
-    for (const source of [candidate.sourceId,...candidate.providers].filter(Boolean)) {
+    for (const source of new Set([candidate.sourceId,...candidate.providers].filter(Boolean))) {
       const counts=sourceCounts[source] ||= {reviewed:0,confirmed:0};
       counts.reviewed++;
       if (['verified','filtered','closed'].includes(result.kind)) counts.confirmed++;
@@ -1012,11 +994,10 @@ async function scan({settings,user,key='',fetcher,previous=[],importUrl,renderGo
     sources:health,
     sourceIssues:issues,
     sourceCounts,
-    googleSearchUrl:googleQueries.length?googleSearchAddress(googleQueries[0]):null,
     totals:{reviewed:results.length,confirmed:checkedResults,matched:jobs.length},
     blocked:(!successful&&!jobs.length) || (!!results.length && !listed),
     partial:Object.values(health).some((status)=>status!=='ok') || results.some(({result})=>result.kind==='unverified')
   };
 }
 
-module.exports={scan,publicFetch,parsePage,coverageAllows,collectListings,publicListings,canonical,url,fingerprints,profile,MODES,fresh,expired,nextDaily,localDate,manualJobDetails};
+module.exports={scan,googleSearchUrl,publicFetch,parsePage,coverageAllows,collectListings,publicListings,canonical,url,fingerprints,profile,MODES,fresh,expired,nextDaily,localDate,manualJobDetails};

@@ -18,7 +18,7 @@ const sourceImage = (source) => '<span class="source-logo" data-fallback="'+esc(
 
 const defaults = {
   demo:true, jobs:[], hiddenJobIds:[], saved:['demo-1'], applications:{}, manualApplications:[], alerts:[], profile:INITIAL_PROFILE,
-  settings:{auto:true, notifications:true, modes:['Remoto','Híbrido','Presencial'], theme:'system', sourceIds:radarSources.map((source)=>source.id), includeSaoPaulo:true, includeInternational:true, googleSearch:true, firecrawl:true},
+  settings:{auto:true, notifications:true, modes:['Remoto','Híbrido','Presencial'], theme:'system', sourceIds:radarSources.map((source)=>source.id), includeSaoPaulo:true, includeInternational:true,  firecrawl:true},
   status:{running:false, lastRun:null, nextRun:null, sources:{}}
 };
 
@@ -564,8 +564,11 @@ function sourceStatus(key) {
     timeout:'A consulta excedeu o tempo de espera.',
     network:'Falha na conexão ou na resposta da fonte.',
     format:'A fonte não apresentou uma lista pública reconhecível.',
-    'search-restricted':'A página do Google exigiu verificação ou deixou a consulta automática indisponível. A busca continuou nas demais fontes.',
-    'browser-unavailable':'O navegador interno não conseguiu carregar a pesquisa a tempo. A busca continuou nas demais fontes.',
+    'jooble-unconfigured':'A integração do Jooble aguarda ativação no servidor.',
+    'jooble-credentials':'O Jooble recusou a credencial do servidor.',
+    'jooble-sign-in':'Entre na sua conta do Job Hunter para consultar o Jooble.',
+    'jooble-location':'A integração do Jooble consulta localidades no Brasil. As demais fontes seguem as suas preferências.',
+    'jooble-service':'O serviço do Jooble não pôde concluir a consulta.',
     unverified:'Parte dos anúncios não pôde ser confirmada.',
     restricted:'A página da vaga pede login ou verificação de acesso.',
     'no-date':'Há anúncios sem data de publicação confirmada.',
@@ -573,8 +576,8 @@ function sourceStatus(key) {
   };
   const issues=state.status.sourceIssues?.[key] || [];
   const reasons=issues.map((issue)=>messages[issue] || (issue.startsWith('http-')?'Resposta HTTP '+issue.slice(5)+'.':''));
-  const blocked=lastResult==='error' && (issues.includes('http-403') || issues.includes('search-restricted'));
-  const label=blocked?'Acesso automático recusado':entry[0];
+  const blocked=lastResult==='error' && (issues.includes('http-403'));
+  const label=issues.includes('jooble-unconfigured')?'Aguardando ativação':issues.includes('jooble-location')?'Fora da cobertura':blocked?'Acesso automático recusado':entry[0];
   const summary=counts?.reviewed?counts.confirmed+' de '+counts.reviewed+' anúncios confirmados':lastResult==='ok' && state.status.totals?'Nenhum anúncio selecionado para checagem':'';
   const matched=counts?.matched?' · '+counts.matched+' no radar':'';
   return '<span class="source-status"><span class="pill '+entry[1]+'">'+label+'</span>'+
@@ -588,15 +591,12 @@ function sourcesPage() {
   const muse=sources.find((source)=>source.id==='muse');
   const museMessages={ok:'Sincronizada',unavailable:'Ponte ainda indisponível no servidor',error:'Falha na última sincronização'};
   const museMessage=museMessages[state.status.muse] || 'As vagas são sincronizadas com a sua conta quando o radar está ativo.';
-  const googleManual=state.settings.googleSearch!==false && state.status.googleSearchUrl &&
-    ['error','limited','partial'].includes(state.status.sources?.google);
   return title('Fontes e contas','Escolha onde o radar busca vagas e abra os portais para se candidatar.')+
     '<div class="settings-grid sources-grid"><section class="panel"><h2>Busca de vagas</h2>'+
     (totals?'<p class="scan-summary">Última busca · '+totals.reviewed+(totals.reviewed===1?' anúncio avaliado':' anúncios avaliados')+' · '+totals.confirmed+' com situação confirmada · '+totals.matched+(totals.matched===1?' compatível':' compatíveis')+'</p>':'')+
     '<form class="form" id="sourcesForm"><div class="web-source"><span class="stat-mark">'+icon('search')+'</span><div>'+
-    '<label class="check"><input type="checkbox" name="googleSearch"'+checked(state.settings.googleSearch!==false)+'> Google automático</label>'+
-    '<p>Pesquisa por palavras-chave do radar em cada rodada. Usa o navegador interno quando o Google exige JavaScript.</p>'+sourceStatus('google')+
-    (googleManual?'<button type="button" class="button secondary source-action" data-action="openGoogleSearch">Abrir pesquisa no Google</button>':'')+'</div></div>'+
+    '<strong>Google</strong><p>Abra uma pesquisa com as palavras-chave do seu radar.</p>'+
+    '<button type="button" class="button secondary source-action" data-action="openGoogleSearch">Abrir pesquisa no Google</button></div></div>'+
     '<div class="web-source"><span class="stat-mark">'+icon('globe')+'</span><div>'+
     '<label class="check"><input type="checkbox" name="firecrawl"'+checked(state.settings.firecrawl)+'> Firecrawl automático</label>'+
     '<p>Pesquisa pública sem chave de API, sujeita ao limite do serviço.</p>'+sourceStatus('firecrawl')+'</div></div>'+
@@ -1004,9 +1004,9 @@ $('#content').addEventListener('submit',async (event)=>{
     if (form.id==='sourcesForm') {
       if (!desktop) { desktopRequired(); return; }
       const sourceIds=data.getAll('source');
-      const googleSearch=data.has('googleSearch'), firecrawl=data.has('firecrawl');
-      if (!sourceIds.length && !googleSearch && !firecrawl) { notify('Mantenha pelo menos uma fonte.'); return; }
-      await request('updateSources',{sourceIds,googleSearch,firecrawl});
+      const firecrawl=data.has('firecrawl');
+      if (!sourceIds.length && !firecrawl) { notify('Mantenha pelo menos uma fonte.'); return; }
+      await request('updateSources',{sourceIds,firecrawl});
     }
     render();
     notify('Alterações salvas');

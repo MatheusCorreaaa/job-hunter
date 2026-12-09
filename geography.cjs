@@ -170,4 +170,4 @@ function brazilianCities(locations) {
   return [...new Set(addressesOf({jobLocation:locations}).filter(({country,city})=>country==='BR' && city).map(({city})=>city))];
 }
 
-module.exports={place,coverageAllows,authorizationNotes,brazilianCities};
+module.exports={place,coverageAllows,authorizationNotes,brazilianCities,addressesOf};
